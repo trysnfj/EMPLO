@@ -105,7 +105,7 @@ export default function Landing() {
       <section className="relative flex min-h-screen items-center overflow-hidden">
         <div className="absolute inset-0 -z-0">
           <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${HERO_IMG})`, transform: `translateY(${y * 0.25}px) scale(1.1)` }} />
-          <div className="absolute inset-0" style={{ background: "linear-gradient(to bottom, rgba(20,34,24,0.35) 0%, rgba(20,34,24,0.15) 40%, rgba(251,255,244,0.0) 62%, rgba(251,255,244,0.85) 90%, #fbfff4 100%)" }} />
+          <div className="absolute inset-0" style={{ background: "linear-gradient(to bottom, rgba(18,30,22,0.62) 0%, rgba(18,30,22,0.45) 38%, rgba(18,30,22,0.28) 58%, rgba(251,255,244,0.55) 86%, #fbfff4 100%)" }} />
         </div>
         <div className="relative z-10 mx-auto w-full max-w-7xl px-6 pt-28" style={{ transform: `translateY(${y * -0.12}px)`, opacity: Math.max(0, 1 - y / 700) }}>
           <div className="max-w-3xl animate-fade-up">

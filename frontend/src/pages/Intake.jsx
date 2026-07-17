@@ -9,6 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 
+const HERO_IMG = "https://static.prod-images.emergentagent.com/jobs/24a9988c-9f50-4232-8b87-cdd4daf87c63/images/e0b3a0d3c13982bf0874ffd9834b737535bc03c45370cc23c3f715426b2ad45e.png";
+
 export default function Intake() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -64,13 +66,17 @@ export default function Intake() {
   if (!current) return <div className="flex min-h-screen items-center justify-center text-slate-400">Loading…</div>;
 
   return (
-    <div className="min-h-screen bg-stone-50">
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-stone-50/80 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-6">
+    <div className="min-h-screen" style={{ background: "#fbfff4" }}>
+      <header className="sticky top-0 z-40 overflow-hidden border-b" style={{ borderColor: "rgba(32,55,39,0.12)" }}>
+        <div className="absolute inset-0">
+          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${HERO_IMG})`, backgroundPosition: "center 40%" }} />
+          <div className="absolute inset-0" style={{ background: "linear-gradient(to right, rgba(18,30,22,0.72), rgba(18,30,22,0.5))" }} />
+        </div>
+        <div className="relative mx-auto flex h-20 max-w-3xl items-center justify-between px-6 text-white">
           <div className="flex items-center gap-2.5">
-            <span className="font-serif text-xl font-semibold text-slate-900">Employment</span>
+            <span className="font-serif text-xl font-semibold">Employment</span>
           </div>
-          <span className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">{matter?.problem_label}</span>
+          <span className="text-xs font-medium uppercase tracking-[0.2em] text-white/70">{matter?.problem_label}</span>
         </div>
       </header>
 
