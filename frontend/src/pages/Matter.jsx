@@ -102,6 +102,9 @@ export default function Matter() {
             <div className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">{m.problem_label}</div>
             <h1 className="font-serif text-4xl font-semibold tracking-tight text-slate-900">{m.title}</h1>
             <div className="mt-2 flex items-center gap-3">
+              <span data-testid="party-badge" className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${m.party === "respondent" ? "border-slate-300 bg-slate-800 text-white" : "border-green-200 bg-green-50 text-green-900"}`}>
+                {m.party === "respondent" ? "Respondent (employer)" : "Claimant (employee)"}
+              </span>
               <StatusBadge status={m.status} />
               {!m.intake_complete && <button data-testid="resume-intake" onClick={() => nav(`/intake/${id}`)} className="text-sm text-amber-600 underline">Resume intake</button>}
             </div>
@@ -437,6 +440,11 @@ function Compare({ matterId, docs, comparisons, reload }) {
 function ClaimForm({ m, busy, run, matterId, reload }) {
   const [edits, setEdits] = useState({});
   const cf = m.claim_form;
+  const isResp = m.party === "respondent";
+  const formRef = cf?.form_ref || (isResp ? "ET3" : "ET1");
+  const formUrl = isResp
+    ? "https://www.gov.uk/government/publications/respond-to-a-claim-made-to-an-employment-tribunal-form-et3"
+    : "https://www.gov.uk/government/publications/make-a-claim-to-an-employment-tribunal-form-et1";
   const save = async (idx, content) => {
     const sections = cf.sections.map((s, i) => i === idx ? { ...s, content, needs_clarification: false } : s);
     const updated = { ...cf, sections };
@@ -448,10 +456,10 @@ function ClaimForm({ m, busy, run, matterId, reload }) {
   };
   return (
     <div className="space-y-4">
-      <Section title="Draft ET1 claim form wording" icon={Scale}
+      <Section title={`Draft ${formRef} ${isResp ? "response" : "claim"} form wording`} icon={Scale}
         action={<Button data-testid="gen-claim" size="sm" disabled={busy} onClick={() => run("f", () => api.post(`/matters/${matterId}/claim-form`), "Draft prepared")} className="bg-green-800 hover:bg-green-900">{busy === "f" ? <Spinner /> : <Sparkles className="h-4 w-4" />} {cf ? "Regenerate" : "Generate"}</Button>}>
-        <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle className="h-4 w-4" /> Never submitted automatically. Edit every section, then export for lawyer review. The official ET1 is on the <a className="ml-1 underline" href="https://www.gov.uk/government/publications/make-a-claim-to-an-employment-tribunal-form-et1" target="_blank" rel="noreferrer">Tribunal forms</a> page.</div>
-        {!cf ? <Empty>Map the client's answers to ET1 sections.</Empty> : (
+        <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle className="h-4 w-4" /> Never submitted automatically. Edit every section, then export for lawyer review. The official {formRef} is on the <a className="ml-1 underline" href={formUrl} target="_blank" rel="noreferrer">Tribunal forms</a> page.</div>
+        {!cf ? <Empty>Map the {isResp ? "respondent's" : "client's"} answers to {formRef} sections.</Empty> : (
           <div className="space-y-4">
             {cf.inconsistencies?.length > 0 && <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900"><p className="font-medium">Facts that require clarification</p><ul className="mt-1 list-disc pl-5">{cf.inconsistencies.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
             {cf.missing?.length > 0 && <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p className="font-medium">Unanswered / missing</p><ul className="mt-1 list-disc pl-5">{cf.missing.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}

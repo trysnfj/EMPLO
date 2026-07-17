@@ -67,6 +67,17 @@ export default function Landing() {
     }
   };
 
+  const startRespondent = async () => {
+    setLoading("respondent");
+    try {
+      const { data } = await api.post("/matters", { problem_type: "respondent_response", party: "respondent", client_name: "Respondent" });
+      nav(`/intake/${data.id}`);
+    } catch {
+      toast.error("Could not start. Please try again.");
+      setLoading(null);
+    }
+  };
+
   return (
     <div className="relative min-h-screen overflow-x-hidden" style={{ background: CREAM, color: INK }}>
       {/* Animated organic background (EverSwap-style: cream + forest green) */}
@@ -150,6 +161,44 @@ export default function Landing() {
               );
             })}
           </div>
+        </div>
+      </section>
+
+      {/* Respondent intake — parallel journey for employers */}
+      <section className="relative border-t py-24" style={{ borderColor: "rgba(32,55,39,0.1)" }}>
+        <div className="mx-auto max-w-7xl px-6">
+          <Reveal>
+            <div className="overflow-hidden rounded-3xl border bg-white/60 p-10 backdrop-blur-md sm:p-14" style={{ borderColor: "rgba(32,55,39,0.12)" }}>
+              <div className="grid items-center gap-8 lg:grid-cols-2">
+                <div>
+                  <div className="mb-2 text-xs font-medium uppercase tracking-[0.25em]" style={{ color: "rgba(32,55,39,0.55)" }}>For employers</div>
+                  <h2 className="font-serif text-4xl font-light tracking-tight sm:text-5xl">Responding to a claim?</h2>
+                  <p className="mt-4 max-w-lg" style={{ color: "rgba(32,55,39,0.7)" }}>
+                    If your organisation has received an employment tribunal claim (form ET1), start a respondent intake.
+                    We'll gather your response details, flag the 28-day deadline, and prepare draft wording for the
+                    response form (ET3) — in parallel to the claimant journey.
+                  </p>
+                  <div className="mt-8">
+                    <Button data-testid="respondent-intake-btn" size="lg" disabled={loading} className="rounded-full px-8 hover:opacity-90" style={{ background: INK, color: CREAM }} onClick={startRespondent}>
+                      {loading === "respondent" ? "Starting…" : "Start a respondent intake"} <ArrowRight className="ml-1.5 h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid gap-3">
+                  {[
+                    { t: "Confirm respondent details", d: "Organisation name, address and contact." },
+                    { t: "State your position", d: "Whether you resist all, part or none of the claim." },
+                    { t: "Draft ET3 grounds of resistance", d: "AI-drafted wording from your facts, fully editable." },
+                  ].map((x, i) => (
+                    <div key={i} className="flex items-start gap-3 rounded-2xl border bg-white/70 p-4" style={{ borderColor: "rgba(32,55,39,0.1)" }}>
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={{ background: "rgba(32,55,39,0.08)", color: INK }}><Scale className="h-4 w-4" /></span>
+                      <div><p className="text-sm font-medium">{x.t}</p><p className="text-xs" style={{ color: "rgba(32,55,39,0.6)" }}>{x.d}</p></div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </Reveal>
         </div>
       </section>
 
