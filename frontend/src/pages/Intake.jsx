@@ -68,8 +68,7 @@ export default function Intake() {
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-stone-50/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-green-800 text-white"><Scale className="h-4 w-4" /></span>
-            <span className="font-serif text-xl font-semibold text-slate-900">ClaimPath</span>
+            <span className="font-serif text-xl font-semibold text-slate-900">Employment</span>
           </div>
           <span className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">{matter?.problem_label}</span>
         </div>

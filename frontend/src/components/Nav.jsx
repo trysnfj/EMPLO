@@ -14,11 +14,7 @@ export const Nav = () => {
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-stone-50/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
         <Link to="/" data-testid="nav-logo" className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-md bg-green-800 text-white">
-            <Scale className="h-5 w-5" />
-          </span>
-          <span className="font-serif text-2xl font-semibold tracking-tight text-slate-900">ClaimPath</span>
-          <span className="hidden text-xs font-medium uppercase tracking-[0.2em] text-slate-400 sm:inline">Employment</span>
+          <span className="font-serif text-2xl font-semibold tracking-tight text-slate-900">Employment</span>
         </Link>
         <nav className="flex items-center gap-1">
           {items.map((it) => {

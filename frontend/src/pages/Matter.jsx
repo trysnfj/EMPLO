@@ -79,7 +79,7 @@ export default function Matter() {
   const setStatus = async (status) => { await api.patch(`/matters/${id}`, { status }); load(); toast.success("Status updated"); };
 
   const exportMatter = () => {
-    const lines = [`ClaimPath — Matter Summary`, `Title: ${m.title}`, `Problem: ${m.problem_label}`, `Status: ${WORKFLOW_STATUSES[m.status]?.label}`, ``, `== CLIENT FACTS ==`];
+    const lines = [`Employment — Matter Summary`, `Title: ${m.title}`, `Problem: ${m.problem_label}`, `Status: ${WORKFLOW_STATUSES[m.status]?.label}`, ``, `== CLIENT FACTS ==`];
     Object.entries(answers).forEach(([k, v]) => lines.push(`${qmap[k]?.prompt || k}: ${Array.isArray(v) ? v.join(", ") : v}`));
     if (m.chronology) { lines.push(``, `== CASE SUMMARY ==`, m.chronology.summary || ""); lines.push(``, `== CHRONOLOGY ==`); (m.chronology.timeline || []).forEach((t) => lines.push(`${t.date || "?"} — ${t.event}`)); }
     if (m.issues) { lines.push(``, `== POTENTIAL ISSUES ==`); (m.issues.issues || []).forEach((i) => lines.push(`- ${i.issue}: ${i.next_step}`)); }
@@ -291,7 +291,7 @@ function FeedbackCard({ matterId }) {
     await api.post(`/matters/${matterId}/feedback`, { helpful: h, comment });
     setDone(true); toast.success("Thanks for your feedback");
   };
-  if (done) return <Section title="Feedback" icon={CheckCircle2}><p className="text-sm text-slate-500">Thank you — your feedback helps improve ClaimPath.</p></Section>;
+  if (done) return <Section title="Feedback" icon={CheckCircle2}><p className="text-sm text-slate-500">Thank you — your feedback helps improve the product.</p></Section>;
   return (
     <Section title="Feedback" icon={CheckCircle2}>
       <p className="text-sm font-medium text-slate-700">Did this help you prepare the matter more efficiently?</p>
