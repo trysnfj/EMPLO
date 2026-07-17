@@ -1,0 +1,30 @@
+{
+  "summary": "Verified the bug-fix: 'Download ET1/ET3 (PDF)' button appears only after a claim-form draft is generated in the Matter → Claim form tab, and downloads a valid PDF from GET /api/matters/{id}/claim-form.pdf. Backend & UI paths tested for both claimant (ET1) and respondent (ET3). Regressions (Export PDF, workspace isolation) still pass.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_claim_form_pdf.py",
+    "/app/test_reports/pytest/pytest_claim_form_pdf.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is ~907 lines — approaching the recommended 700-line ceiling; consider splitting AI/export/matter routers into modules.",
+    "Endpoint /api/matters/{id}/claim-form.pdf intentionally has no workspace check (relies on unguessable UUID); acceptable given design note, but worth documenting in the code."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_claim_form_pdf.py (new)"
+  ],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "100% of tested flows"},
+  "test_credentials": "n/a — no auth. Workspace isolation via X-Workspace-Id header / cp_workspace_id localStorage key.",
+  "seed_data_creation": "Per-test ephemeral matters created under workspaces TEST_UI_WS_pdf2 and TEST_UI_WS_et3; deleted after use.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend tests live in /app/backend/tests. Note: initial ET1 generation once failed with a Cloudflare 502 (edge proxy) but immediately succeeded on retry — treat as transient. Popup opened by window.open of a PDF (Content-Disposition: attachment) does not fire domcontentloaded; use page.context.request.get(url) to fetch/verify the PDF instead of expect_page.wait_for_load_state.",
+  "verification_details": {
+    "pytest_run": "6 passed in 35.27s (test_pdf_404_matter_not_found, test_pdf_404_before_draft, test_generate_and_download_et1, test_generate_and_download_et3, test_regression_export_pdf, test_workspace_isolation)",
+    "ui_flow_claimant": "Matter workspace → Claim form tab: before Generate, download-claim-pdf count=0; after clicking gen-claim the AI draft renders and button 'Download ET1 (PDF)' appears; PDF fetched (200, application/pdf, %PDF header, 2.5KB+, filename ET1_draft_*.pdf).",
+    "ui_flow_respondent": "Respondent matter shows 'Draft ET3 response form wording' and button label 'Download ET3 (PDF)'; PDF filename ET3_draft_*.pdf, 2825 bytes, valid %PDF header.",
+    "regression": "export-pdf-btn present and returns valid PDF; workspace isolation: matter created in TEST_UI_WS_pdf2 not visible under TEST_UI_WS_other in /matters list or GET by id (404)."
+  },
+  "rca of the issue": "Original bug: no UI affordance to download the AI-drafted ET1/ET3. Fix: added GET /api/matters/{id}/claim-form.pdf (reportlab) returning 404 when m.claim_form is None, else a PDF with DRAFT warning + all sections; frontend ClaimForm renders a Button[data-testid=download-claim-pdf] only when cf exists, opening the URL via window.open. Verified fix works for both party variants."
+}

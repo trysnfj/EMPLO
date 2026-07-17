@@ -457,7 +457,10 @@ function ClaimForm({ m, busy, run, matterId, reload }) {
   return (
     <div className="space-y-4">
       <Section title={`Draft ${formRef} ${isResp ? "response" : "claim"} form wording`} icon={Scale}
-        action={<Button data-testid="gen-claim" size="sm" disabled={busy} onClick={() => run("f", () => api.post(`/matters/${matterId}/claim-form`), "Draft prepared")} className="bg-green-800 hover:bg-green-900">{busy === "f" ? <Spinner /> : <Sparkles className="h-4 w-4" />} {cf ? "Regenerate" : "Generate"}</Button>}>
+        action={<div className="flex items-center gap-2">
+          {cf && <Button data-testid="download-claim-pdf" size="sm" variant="outline" className="rounded-full" onClick={() => window.open(`${API}/matters/${matterId}/claim-form.pdf`, "_blank")}><FileDown className="h-4 w-4" /> Download {formRef} (PDF)</Button>}
+          <Button data-testid="gen-claim" size="sm" disabled={busy} onClick={() => run("f", () => api.post(`/matters/${matterId}/claim-form`), "Draft prepared")} className="bg-green-800 hover:bg-green-900">{busy === "f" ? <Spinner /> : <Sparkles className="h-4 w-4" />} {cf ? "Regenerate" : "Generate"}</Button>
+        </div>}>
         <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><AlertTriangle className="h-4 w-4" /> Never submitted automatically. Edit every section, then export for lawyer review. The official {formRef} is on the <a className="ml-1 underline" href={formUrl} target="_blank" rel="noreferrer">Tribunal forms</a> page.</div>
         {!cf ? <Empty>Map the {isResp ? "respondent's" : "client's"} answers to {formRef} sections.</Empty> : (
           <div className="space-y-4">

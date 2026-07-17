@@ -810,6 +810,73 @@ async def export_pdf(matter_id: str):
     return Response(content=buf.read(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
+
+@api_router.get("/matters/{matter_id}/claim-form.pdf")
+async def export_claim_form_pdf(matter_id: str):
+    m = await get_matter_or_404(matter_id)
+    cf = m.get("claim_form")
+    if not cf:
+        raise HTTPException(404, "No draft form has been generated yet.")
+    form_ref = cf.get("form_ref") or ("ET3" if m.get("party") == "respondent" else "ET1")
+    is_resp = m.get("party") == "respondent"
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm,
+                            leftMargin=18 * mm, rightMargin=18 * mm, title=f"{form_ref} draft")
+    ss = getSampleStyleSheet()
+    green = colors.HexColor("#166534")
+    h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=22, textColor=green, spaceAfter=4)
+    sub = ParagraphStyle("sub", parent=ss["Normal"], fontSize=9, textColor=colors.HexColor("#334155"))
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, textColor=green, spaceBefore=12, spaceAfter=4)
+    body = ParagraphStyle("body", parent=ss["Normal"], fontSize=10, leading=14)
+    small = ParagraphStyle("small", parent=ss["Normal"], fontSize=8, textColor=colors.HexColor("#334155"))
+    warn = ParagraphStyle("warn", parent=ss["Normal"], fontSize=9, textColor=colors.HexColor("#92400e"))
+
+    def esc(t):
+        return (str(t or "")).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    kind = "Response" if is_resp else "Claim"
+    el = [Paragraph(f"Draft {form_ref} {kind} Form Wording", h1),
+          Paragraph(f"{esc(m['title'])} &nbsp;·&nbsp; {esc(m['problem_label'])}", sub),
+          Paragraph(f"Generated {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}", sub),
+          Spacer(1, 6),
+          Paragraph("DRAFT — for lawyer review only. This is not the official form and must not be submitted automatically. "
+                    f"Obtain and complete the current {form_ref} on GOV.UK.", warn),
+          Spacer(1, 4), HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")), Spacer(1, 4)]
+
+    for s in cf.get("sections", []):
+        el.append(Paragraph(esc(s.get("label")) + (" — needs clarification" if s.get("needs_clarification") else ""), h2))
+        content = s.get("content") or "[to be completed]"
+        for para in content.split("\n"):
+            if para.strip():
+                el.append(Paragraph(esc(para), body))
+        if s.get("note"):
+            el.append(Paragraph(esc(s.get("note")), small))
+
+    if cf.get("inconsistencies"):
+        el.append(Paragraph("Facts requiring clarification", h2))
+        for x in cf["inconsistencies"]:
+            el.append(Paragraph("• " + esc(x), body))
+    if cf.get("missing"):
+        el.append(Paragraph("Missing / unanswered", h2))
+        for x in cf["missing"]:
+            el.append(Paragraph("• " + esc(x), body))
+
+    el.append(Spacer(1, 10))
+    el.append(HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")))
+    el.append(Paragraph("AI-assisted draft. Verify all facts, dates and legal authorities independently before use.", small))
+    doc.build(el)
+    buf.seek(0)
+    import re as _re
+    fname = _re.sub(r"[^A-Za-z0-9_.-]", "_", f"{form_ref}_draft_{m['title']}") + ".pdf"
+    return Response(content=buf.read(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
 app.include_router(api_router)
 
 
