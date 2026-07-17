@@ -1,0 +1,129 @@
+{
+  "theme": "light",
+  "archetype": "Old Money Tech + Swiss High-Contrast",
+  "typography": {
+    "fonts": [
+      {
+        "name": "Cormorant Garamond",
+        "usage": "Headings on Marketing and Client Intake (H1, H2). Imparts trust, legal heritage, and calm authority.",
+        "weights": ["400", "600", "700"],
+        "css_variable": "--font-cormorant"
+      },
+      {
+        "name": "IBM Plex Sans",
+        "usage": "Body text everywhere, and ALL typography in the Lawyer Dashboard. Ensures high readability and dense data compatibility.",
+        "weights": ["300", "400", "500", "600"],
+        "css_variable": "--font-ibm-plex"
+      }
+    ],
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight",
+      "h3": "text-xl sm:text-2xl",
+      "h4": "text-lg sm:text-xl",
+      "body": "text-base leading-relaxed",
+      "labels": "text-xs uppercase tracking-[0.2em] font-medium text-slate-500"
+    }
+  },
+  "colors": {
+    "client_interface": {
+      "background": "#fafaf9",
+      "surface": "#ffffff",
+      "primary_text": "#0f172a",
+      "secondary_text": "#475569",
+      "action_primary": "#166534",
+      "action_hover": "#14532d"
+    },
+    "lawyer_dashboard": {
+      "background": "#f8fafc",
+      "surface": "#ffffff",
+      "border": "#e2e8f0",
+      "primary_text": "#0f172a",
+      "accent": "#334155"
+    },
+    "workflow_statuses": {
+      "information_required": "bg-amber-100 text-amber-900 border-amber-200",
+      "client_confirmation_required": "bg-orange-100 text-orange-900 border-orange-200",
+      "legal_research_required": "bg-slate-100 text-slate-900 border-slate-300",
+      "lawyer_review_required": "bg-blue-100 text-blue-900 border-blue-200",
+      "approved_for_use": "bg-green-100 text-green-900 border-green-200"
+    },
+    "forbidden_colors": [
+      "#7351B7",
+      "#1B93A4",
+      "#000000"
+    ]
+  },
+  "layouts": {
+    "marketing_landing": {
+      "style": "Swiss Grid with Generous Spacing",
+      "rules": "Avoid Bootstrap column looks. Use overlapping elements and heavy padding (p-16, p-24). Never center by default."
+    },
+    "client_intake_wizard": {
+      "style": "Retail/Insurance Guided Journey",
+      "rules": "One question at a time. Centered max-w-2xl card for focus. Use large, tappable touch-cards instead of tiny radio buttons. Explanations for 'why we ask this' should be muted and placed below."
+    },
+    "lawyer_dashboard": {
+      "style": "High Density Bento Grid",
+      "rules": "Strict hierarchy. Use grid-cols-1 md:grid-cols-4. 1px borders, flat design (no shadows). Sidebar navigation."
+    },
+    "document_comparison": {
+      "style": "Side-by-Side Flex",
+      "rules": "Two equal columns taking up full width. Highlighted diffs using soft red/green backgrounds."
+    }
+  },
+  "visual_enhancers": {
+    "client_trust_signals": "Use soft glassmorphism (backdrop-blur-xl bg-stone-50/70) for sticky headers. No transparent headers over text.",
+    "ai_uncertainty_markers": "AI-generated text must be visually separated from client facts. Use a left-border (border-l-4 border-slate-300) and a muted background (bg-slate-50) with a 'Drafted by AI' label.",
+    "limitation_warnings": "Must be prominent but not panic-inducing. Use a soft red banner (bg-red-50 border-red-200 text-red-900) with a calendar/clock icon.",
+    "icons": "lucide-react"
+  },
+  "motion": {
+    "transitions": "Use specific properties (e.g., transition-colors duration-200). DO NOT use transition-all.",
+    "client_intake": "Smooth fade-in and slight translate-y-2 to 0 on next question to feel like progress.",
+    "hover": "Interactive cards should lift (-translate-y-1) and gain shadow-lg."
+  },
+  "accessibility": {
+    "contrast": "Text must meet APCA minimums.",
+    "focus": "focus:ring-2 focus:ring-green-800 focus:ring-offset-2",
+    "testing": "All interactive elements MUST include data-testid attributes."
+  },
+  "image_urls": [
+    {
+      "url": "https://images.unsplash.com/photo-1706689656095-168768dc20a5?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1Nzl8MHwxfHNlYXJjaHw0fHxjYWxtJTIwbW9kZXJuJTIwb2ZmaWNlJTIwZGVza3xlbnwwfHx8fDE3ODQxODY3MDd8MA&ixlib=rb-4.1.0&q=85",
+      "category": "Landing Page Hero",
+      "description": "Calm modern office desk. Sets a professional, reassuring tone."
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1758518731462-d091b0b4ed0d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzB8MHwxfHNlYXJjaHwzfHxwcm9mZXNzaW9uYWwlMjBsYXd5ZXIlMjBtZWV0aW5nfGVufDB8fHx8MTc4NDI3MTkwNXww&ixlib=rb-4.1.0&q=85",
+      "category": "Landing Page Feature",
+      "description": "Business people signing contract. Represents resolution and professional legal support."
+    }
+  ],
+  "instructions_to_main_agent": [
+    "You have .js files not .tsx files. Use standard React JSX inside .js files. Do NOT write TypeScript types.",
+    "Create two distinct environments: A client-facing intake flow (warm, simple, guided) and a Lawyer Dashboard (dense, functional, strict).",
+    "Implement Shadcn components using raw Tailwind in .js where necessary if the CLI isn't available, or adapt the Shadcn raw source into .js components.",
+    "Separate AI-generated drafting from hard facts using distinct UI wrappers.",
+    "Add 'data-testid' to ALL buttons, inputs, forms, and tabs.",
+    "Ensure limitation-period warnings are clearly visible on the dashboard."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "No generic centered layouts, simplistic gradients, or uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "Do NOT apply universal transitions (e.g., transition: all). Add transitions for specific interactive elements.",
+    "Do NOT center align the App container in the main CSS file.",
+    "Always use modern button styles (pill-shaped for clients, slightly rounded for lawyers).",
+    "Never use AI assistant emoji characters like 🤖🧠💭💡.",
+    "Ensure all interactive elements have hover and focus states.",
+    "Provide micro-animations for interactions.",
+    "Use sonner for toasts.",
+    "Data-testid attributes are MANDATORY for all elements that a user interacts with."
+  ],
+  "GENERAL_UI_UX_DESIGN_GUIDELINES": {
+    "principle_1": "Fusion over Imitation: Combine high-end retail UX with legal solemnity.",
+    "principle_2": "Emotion First: The client intake must feel calming, reducing cognitive load for a stressed employee.",
+    "principle_3": "Content is King: Explanations for legal terms must be contextual and non-intrusive.",
+    "principle_4": "Optical Alignment: Adjust paddings so icons and text visually align, rather than strictly mathematically."
+  }
+}
