@@ -81,6 +81,15 @@ def now_iso():
     return datetime.now(timezone.utc).isoformat()
 
 
+WORKFLOW_LABELS = {
+    "information_required": "Information required",
+    "client_confirmation_required": "Client confirmation required",
+    "legal_research_required": "Legal research required",
+    "lawyer_review_required": "Lawyer review required",
+    "approved_for_use": "Approved for use",
+}
+
+
 def clean(doc):
     doc.pop("_id", None)
     return doc
@@ -614,7 +623,149 @@ async def analytics_summary():
     }
 
 
+# ---------------- AI assistant chat ----------------
+class ChatReq(BaseModel):
+    message: str
+
+
+def _matter_context(m):
+    ctx = [f"Matter: {m['title']}", f"Problem type: {m['problem_label']}"]
+    ctx.append("Client facts:\n" + _facts_block(m))
+    if m.get("chronology"):
+        ctx.append("Case summary: " + (m["chronology"].get("summary") or ""))
+    if m.get("issues"):
+        issues = m["issues"].get("issues", [])
+        ctx.append("Potential issues identified: " + "; ".join(i.get("issue", "") for i in issues))
+    return "\n\n".join(ctx)
+
+
+@api_router.get("/matters/{matter_id}/chat")
+async def get_chat(matter_id: str):
+    return await db.chats.find({"matter_id": matter_id}, {"_id": 0}).sort("created_at", 1).to_list(200)
+
+
+@api_router.post("/matters/{matter_id}/chat")
+async def post_chat(matter_id: str, body: ChatReq):
+    m = await get_matter_or_404(matter_id)
+    history = await db.chats.find({"matter_id": matter_id}, {"_id": 0}).sort("created_at", 1).to_list(20)
+    user_msg = {"id": str(uuid.uuid4()), "matter_id": matter_id, "role": "user",
+                "content": body.message, "created_at": now_iso()}
+    await db.chats.insert_one(dict(user_msg))
+    system = (
+        SYSTEM_GUARDRAIL +
+        "\n\nYou are the assistant inside a specific employment-law matter workspace. "
+        "Answer the lawyer's questions using ONLY the matter context below. "
+        "If something is not in the context, say the information is not available and suggest what to collect. "
+        "Be concise and practical. Use British English.\n\n=== MATTER CONTEXT ===\n" + _matter_context(m)
+    )
+    convo = "\n".join(f"{h['role'].upper()}: {h['content']}" for h in history[-8:])
+    prompt = (convo + "\n\n" if convo else "") + f"USER: {body.message}"
+    try:
+        reply = await llm_text(prompt, system=system, max_tokens=1500)
+    except Exception:
+        raise HTTPException(502, "The assistant could not respond. Please try again.")
+    ai_msg = {"id": str(uuid.uuid4()), "matter_id": matter_id, "role": "assistant",
+              "content": reply, "created_at": now_iso()}
+    await db.chats.insert_one(dict(ai_msg))
+    await log_event(matter_id, "assistant_message", {})
+    return {"user": clean(user_msg), "assistant": clean(ai_msg)}
+
+
+# ---------------- PDF export ----------------
+@api_router.get("/matters/{matter_id}/export.pdf")
+async def export_pdf(matter_id: str):
+    m = await get_matter_or_404(matter_id)
+    m["drafts"] = await db.drafts.find({"matter_id": matter_id}, {"_id": 0}).to_list(200)
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm,
+                            leftMargin=18 * mm, rightMargin=18 * mm, title=m["title"])
+    ss = getSampleStyleSheet()
+    green = colors.HexColor("#166534")
+    slate = colors.HexColor("#334155")
+    h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=22, textColor=green, spaceAfter=4)
+    sub = ParagraphStyle("sub", parent=ss["Normal"], fontSize=9, textColor=slate)
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=13, textColor=green, spaceBefore=14, spaceAfter=6)
+    body = ParagraphStyle("body", parent=ss["Normal"], fontSize=10, leading=14, textColor=colors.HexColor("#0f172a"))
+    small = ParagraphStyle("small", parent=ss["Normal"], fontSize=8, textColor=slate)
+
+    def esc(t):
+        return (str(t or "")).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    el = [Paragraph("ClaimPath Employment — Matter Bundle", h1),
+          Paragraph(f"{esc(m['title'])} &nbsp;·&nbsp; {esc(m['problem_label'])} &nbsp;·&nbsp; Status: {esc(WORKFLOW_LABELS.get(m['status'], m['status']))}", sub),
+          Paragraph(f"Generated {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}", sub),
+          Spacer(1, 6), HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")), Spacer(1, 4)]
+
+    qmap = {q["id"]: q for q in intake_mod.build_questions(m["problem_type"])}
+    el.append(Paragraph("Client facts", h2))
+    rows = []
+    for k, v in (m.get("intake_answers") or {}).items():
+        val = ", ".join(v) if isinstance(v, list) else v
+        rows.append([Paragraph(esc(qmap.get(k, {}).get("prompt", k)), small), Paragraph(esc(val), body)])
+    if rows:
+        t = Table(rows, colWidths=[70 * mm, 100 * mm])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#eef2f7")),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("TOPPADDING", (0, 0), (-1, -1), 5)]))
+        el.append(t)
+
+    if m.get("chronology"):
+        c = m["chronology"]
+        el.append(Paragraph("Case summary", h2))
+        el.append(Paragraph(esc(c.get("summary")), body))
+        if c.get("timeline"):
+            el.append(Paragraph("Chronology", h2))
+            for tl in c["timeline"]:
+                el.append(Paragraph(f"<b>{esc(tl.get('date') or 'undated')}</b> — {esc(tl.get('event'))} <font color='#64748b'>({esc(tl.get('source'))})</font>", body))
+
+    if m.get("issues"):
+        el.append(Paragraph("Potential legal issues", h2))
+        for iss in m["issues"].get("issues", []):
+            el.append(Paragraph(f"<b>{esc(iss.get('issue'))}</b>", body))
+            if iss.get("next_step"):
+                el.append(Paragraph(f"Next step: {esc(iss.get('next_step'))}", small))
+            el.append(Spacer(1, 4))
+
+    if m.get("claim_form"):
+        el.append(Paragraph("Draft ET1 wording (for lawyer review — not for automatic submission)", h2))
+        for s in m["claim_form"].get("sections", []):
+            el.append(Paragraph(f"<b>{esc(s.get('label'))}</b>", body))
+            el.append(Paragraph(esc(s.get("content") or "[to be completed]"), body))
+            el.append(Spacer(1, 4))
+
+    approved = [d for d in m.get("drafts", []) if d.get("status") == "approved_for_use"]
+    if approved:
+        el.append(Paragraph("Approved drafts", h2))
+        for d in approved:
+            el.append(Paragraph(f"<b>{esc(d.get('title'))}</b>", body))
+            for para in (d.get("content") or "").split("\n"):
+                if para.strip():
+                    el.append(Paragraph(esc(para), body))
+            el.append(Spacer(1, 6))
+
+    el.append(Spacer(1, 10))
+    el.append(HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")))
+    el.append(Paragraph("AI-assisted document. ClaimPath supports legal professionals and does not replace professional judgement. "
+                        "Verify all facts, dates, limitation periods and legal authorities independently before use.", small))
+
+    doc.build(el)
+    buf.seek(0)
+    import re as _re
+    fname = _re.sub(r"[^A-Za-z0-9_.-]", "_", m["title"].replace(" ", "_")) + ".pdf"
+    return Response(content=buf.read(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
 app.include_router(api_router)
+
+
+
+
 
 app.add_middleware(
     CORSMiddleware,

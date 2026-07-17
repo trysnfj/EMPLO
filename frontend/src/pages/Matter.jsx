@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { api } from "@/lib/api";
+import { API } from "@/lib/api";
 import { toast } from "sonner";
 import { Nav } from "@/components/Nav";
 import { StatusBadge, SourceTag, AiBlock, LimitationWarning } from "@/components/Badges";
@@ -14,6 +15,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import {
   ArrowLeft, Sparkles, FileText, Upload, Trash2, GitCompare, Search, PenLine, Activity,
   ListChecks, AlertTriangle, CheckCircle2, Download, Flag, Loader2, Plus, Scale, ClipboardList,
+  MessageCircle, Send, FileDown,
 } from "lucide-react";
 
 const DOC_TYPES = ["Employment contract", "Redundancy letter", "Dismissal letter", "Settlement agreement",
@@ -109,7 +111,8 @@ export default function Matter() {
               <SelectTrigger data-testid="status-select" className="w-56"><SelectValue /></SelectTrigger>
               <SelectContent>{Object.entries(WORKFLOW_STATUSES).map(([k, v]) => <SelectItem key={k} value={k} data-testid={`status-opt-${k}`}>{v.label}</SelectItem>)}</SelectContent>
             </Select>
-            <Button data-testid="export-btn" variant="outline" className="rounded-full" onClick={exportMatter}><Download className="mr-1.5 h-4 w-4" /> Export</Button>
+            <Button data-testid="export-pdf-btn" className="rounded-full bg-green-800 hover:bg-green-900" onClick={() => window.open(`${API}/matters/${id}/export.pdf`, "_blank")}><FileDown className="mr-1.5 h-4 w-4" /> Export PDF</Button>
+            <Button data-testid="export-btn" variant="outline" className="rounded-full" onClick={exportMatter}><Download className="mr-1.5 h-4 w-4" /> .txt</Button>
           </div>
         </div>
 
@@ -117,7 +120,7 @@ export default function Matter() {
           <TabsList className="flex h-auto flex-wrap justify-start gap-1 bg-slate-100 p-1">
             {[["overview", "Overview", ClipboardList], ["chronology", "Chronology", ListChecks], ["issues", "Issues", AlertTriangle],
               ["documents", "Documents", FileText], ["compare", "Compare", GitCompare], ["claim", "Claim form", Scale],
-              ["research", "Research", Search], ["drafts", "Drafts", PenLine], ["activity", "Activity", Activity]].map(([v, l, Ic]) => (
+              ["research", "Research", Search], ["drafts", "Drafts", PenLine], ["assistant", "Assistant", MessageCircle], ["activity", "Activity", Activity]].map(([v, l, Ic]) => (
               <TabsTrigger key={v} value={v} data-testid={`tab-${v}`} className="gap-1.5 data-[state=active]:bg-white"><Ic className="h-3.5 w-3.5" /> {l}</TabsTrigger>
             ))}
           </TabsList>
@@ -226,6 +229,7 @@ export default function Matter() {
 
           <TabsContent value="research" className="mt-6"><Research matterId={id} research={m.research || []} reload={load} /></TabsContent>
           <TabsContent value="drafts" className="mt-6"><Drafts matterId={id} drafts={m.drafts || []} reload={load} /></TabsContent>
+          <TabsContent value="assistant" className="mt-6"><Assistant matterId={id} /></TabsContent>
 
           {/* ACTIVITY */}
           <TabsContent value="activity" className="mt-6">
@@ -533,6 +537,48 @@ function DraftCard({ draft, reload }) {
         <Select value={draft.status} onValueChange={setStatus}><SelectTrigger data-testid={`draft-status-${draft.id}`} className="h-9 w-56"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORKFLOW_STATUSES).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent></Select>
         {draft.status !== "approved_for_use" && <Button data-testid={`approve-draft-${draft.id}`} size="sm" variant="outline" className="text-green-800" onClick={() => setStatus("approved_for_use")}><CheckCircle2 className="mr-1 h-4 w-4" /> Approve</Button>}
         <button data-testid={`del-draft-${draft.id}`} onClick={del} className="ml-auto text-slate-300 hover:text-red-500"><Trash2 className="h-4 w-4" /></button>
+      </div>
+    </Section>
+  );
+}
+
+function Assistant({ matterId }) {
+  const [msgs, setMsgs] = useState([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get(`/matters/${matterId}/chat`).then(({ data }) => setMsgs(data)); }, [matterId]);
+  const suggestions = ["Summarise this matter in three sentences.", "What are the strongest and weakest points?", "What should I ask the client next?", "Which deadlines should I check?"];
+  const send = async (text) => {
+    const t = text || input; if (!t || busy) return;
+    setBusy(true); setInput("");
+    setMsgs((p) => [...p, { id: `tmp-${Date.now()}`, role: "user", content: t }]);
+    try {
+      const { data } = await api.post(`/matters/${matterId}/chat`, { message: t });
+      setMsgs((p) => [...p.filter((x) => !String(x.id).startsWith("tmp")), data.user, data.assistant]);
+    } catch { toast.error("Assistant could not respond"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Section title="Matter assistant" icon={MessageCircle}>
+      <p className="mb-3 text-xs text-slate-400">Ask questions about this matter. The assistant answers using only the facts, chronology and issues in this workspace, and does not provide certain outcomes.</p>
+      <div data-testid="chat-messages" className="max-h-[460px] space-y-3 overflow-y-auto rounded-lg border border-slate-100 bg-slate-50/50 p-4">
+        {msgs.length === 0 && (
+          <div className="flex flex-wrap gap-2">
+            {suggestions.map((s) => <button key={s} data-testid="chat-suggestion" onClick={() => send(s)} className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 hover:border-green-700">{s}</button>)}
+          </div>
+        )}
+        {msgs.map((mm, i) => (
+          <div key={mm.id || i} className={`flex ${mm.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${mm.role === "user" ? "bg-green-800 text-white" : "border border-slate-200 bg-white text-slate-700"}`}>
+              {mm.content}
+            </div>
+          </div>
+        ))}
+        {busy && <div className="flex justify-start"><div className="rounded-2xl border border-slate-200 bg-white px-4 py-2.5"><Loader2 className="h-4 w-4 animate-spin text-slate-400" /></div></div>}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Input data-testid="chat-input" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && send()} placeholder="Ask the assistant…" />
+        <Button data-testid="chat-send" disabled={busy} onClick={() => send()} className="bg-green-800 hover:bg-green-900"><Send className="h-4 w-4" /></Button>
       </div>
     </Section>
   );

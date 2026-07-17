@@ -1,0 +1,24 @@
+{
+  "summary": "Retest of two new features (PDF export + AI Assistant chat) plus regression on existing tabs. Backend: 8/8 pytest tests pass in /app/backend/tests/test_new_features.py — GET /api/matters/{id}/export.pdf returns 200 with content-type application/pdf, Content-Disposition attachment header, valid %PDF header (~5KB); 404 on unknown matter. GET /api/matters/{id}/chat returns array; POST returns {user, assistant} bubbles, persists to DB, and produces a real grounded reply from Ollama gemma4:31b (verified via curl and pytest). Frontend: Export PDF and .txt buttons visible in header; Assistant tab renders chat-messages container with 4 suggestion chips (chat-suggestion) when history empty; chat-input + chat-send send messages, user bubble + assistant bubble render, assistant reply is real generated text (grounded — correctly states claimant name not in context and cites '5 February dismissal' from client facts). Regression verified: Overview client facts still render, Chronology/Issues tabs still open their generation controls, .txt export button still present.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_new_features.py",
+    "/app/backend/tests/test_claimpath_backend.py",
+    "/app/test_reports/pytest/pytest_new_features.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Chat: no cap on history growth per matter — history query fetches up to 200 messages and last 8 are injected into prompt; fine for MVP but consider pagination/pruning for long-running matters.",
+    "PDF export loads full drafts list but only renders approved ones; small waste for matters with many drafts. Also, esc() does not escape newlines in Paragraph text (reportlab handles wrapping) — OK but could inject HTML if raw '<br/>' appears in client facts. Currently safe because esc replaces <, >.",
+    "Assistant grounded correctly, but system prompt does not include chronology timeline entries or document texts — only case summary and issues list. Consider including timeline events for richer grounding."
+  ],
+  "updated_files": ["/app/backend/tests/test_new_features.py (new)"],
+  "success_rate": {"backend": "100% (8/8 new + prior 20/20 unaffected)", "frontend": "100%"},
+  "test_credentials": "No auth. Used existing matter id b1489f29-824d-4659-bf45-56edcdb9008b.",
+  "seed_data_creation": "Added ~2 assistant chat messages to existing matter during testing.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New endpoints: GET/POST /api/matters/{id}/chat (persists to db.chats collection); GET /api/matters/{id}/export.pdf (reportlab, returns application/pdf with Content-Disposition attachment). Frontend testids added: tab-assistant, chat-messages, chat-input, chat-send, chat-suggestion (multiple), export-pdf-btn. Chat reply typically 1-5s on gemma4:31b for short prompts.",
+  "rca of the issue": "N/A — all features working."
+}
