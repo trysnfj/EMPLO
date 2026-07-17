@@ -4,9 +4,10 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Nav } from "@/components/Nav";
 import { StatusBadge } from "@/components/Badges";
-import { Plus, FolderOpen, FileText, Clock } from "lucide-react";
+import { Plus, FolderOpen, FileText, Clock, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 
 const PROBLEMS = [
@@ -26,6 +27,11 @@ export default function Dashboard() {
 
   const load = () => api.get("/matters").then(({ data }) => setMatters(data));
   useEffect(() => { load(); }, []);
+
+  const removeMatter = async (id) => {
+    try { await api.delete(`/matters/${id}`); toast.success("Matter deleted"); load(); }
+    catch { toast.error("Could not delete matter"); }
+  };
 
   const create = async (goIntake) => {
     setBusy(true);
@@ -84,9 +90,9 @@ export default function Dashboard() {
             </div>
           )}
           {matters.map((m) => (
-            <button key={m.id} data-testid={`matter-row-${m.id}`} onClick={() => nav(`/matter/${m.id}`)}
-              className="group flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-slate-400 hover:shadow-sm">
-              <div className="min-w-0">
+            <div key={m.id} data-testid={`matter-row-${m.id}`}
+              className="group flex items-center justify-between rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-400 hover:shadow-sm">
+              <button onClick={() => nav(`/matter/${m.id}`)} className="min-w-0 flex-1 text-left">
                 <div className="flex items-center gap-3">
                   <h3 className="truncate text-lg font-medium text-slate-900">{m.title}</h3>
                   <StatusBadge status={m.status} />
@@ -97,9 +103,30 @@ export default function Dashboard() {
                   <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" /> {new Date(m.created_at).toLocaleDateString()}</span>
                   {!m.intake_complete && <span className="text-amber-600">Intake in progress</span>}
                 </div>
+              </button>
+              <div className="flex items-center gap-3 pl-4">
+                <span className="hidden text-sm font-medium text-green-800 group-hover:inline">Open →</span>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <button data-testid={`delete-matter-${m.id}`} onClick={(e) => e.stopPropagation()} className="text-slate-300 transition-colors hover:text-red-500" title="Delete matter">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Delete this matter?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        This permanently deletes “{m.title}” and all its documents, drafts, research and history. This cannot be undone.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel data-testid="cancel-delete">Cancel</AlertDialogCancel>
+                      <AlertDialogAction data-testid={`confirm-delete-${m.id}`} className="bg-red-600 hover:bg-red-700" onClick={() => removeMatter(m.id)}>Delete</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
-              <span className="text-sm font-medium text-green-800 opacity-0 transition-opacity group-hover:opacity-100">Open →</span>
-            </button>
+            </div>
           ))}
         </div>
       </main>

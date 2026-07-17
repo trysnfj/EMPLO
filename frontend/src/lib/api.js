@@ -2,7 +2,22 @@ import axios from "axios";
 
 export const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
+export function getWorkspaceId() {
+  let id = localStorage.getItem("cp_workspace_id");
+  if (!id) {
+    id = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem("cp_workspace_id", id);
+  }
+  return id;
+}
+
 export const api = axios.create({ baseURL: API });
+
+api.interceptors.request.use((config) => {
+  config.headers["X-Workspace-Id"] = getWorkspaceId();
+  return config;
+});
 
 export const WORKFLOW_STATUSES = {
   information_required: { label: "Information required", cls: "bg-amber-100 text-amber-900 border-amber-200" },

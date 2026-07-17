@@ -102,8 +102,11 @@ async def log_event(matter_id, event_type, metadata=None):
     })
 
 
-async def get_matter_or_404(matter_id):
-    m = await db.matters.find_one({"id": matter_id}, {"_id": 0})
+async def get_matter_or_404(matter_id, workspace_id=None):
+    query = {"id": matter_id}
+    if workspace_id:
+        query["workspace_id"] = workspace_id
+    m = await db.matters.find_one(query, {"_id": 0})
     if not m:
         raise HTTPException(404, "Matter not found")
     return m
@@ -190,13 +193,14 @@ async def gov_forms():
 
 # ---------------- matters ----------------
 @api_router.post("/matters")
-async def create_matter(body: MatterCreate):
+async def create_matter(body: MatterCreate, x_workspace_id: Optional[str] = Header(None)):
     if body.problem_type not in intake_mod.PROBLEM_TYPES:
         raise HTTPException(400, "Unknown problem type")
     label = intake_mod.PROBLEM_TYPES[body.problem_type]
     party = body.party or "claimant"
     m = {
         "id": str(uuid.uuid4()),
+        "workspace_id": x_workspace_id or "public",
         "problem_type": body.problem_type,
         "problem_label": label,
         "party": party,
@@ -218,16 +222,16 @@ async def create_matter(body: MatterCreate):
 
 
 @api_router.get("/matters")
-async def list_matters():
-    items = await db.matters.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+async def list_matters(x_workspace_id: Optional[str] = Header(None)):
+    items = await db.matters.find({"workspace_id": x_workspace_id or "public"}, {"_id": 0}).sort("created_at", -1).to_list(500)
     for it in items:
         it["doc_count"] = await db.documents.count_documents({"matter_id": it["id"], "is_deleted": False})
     return items
 
 
 @api_router.get("/matters/{matter_id}")
-async def get_matter(matter_id: str):
-    m = await get_matter_or_404(matter_id)
+async def get_matter(matter_id: str, x_workspace_id: Optional[str] = Header(None)):
+    m = await get_matter_or_404(matter_id, x_workspace_id)
     m["documents"] = await db.documents.find({"matter_id": matter_id, "is_deleted": False}, {"_id": 0, "extracted_text": 0}).to_list(200)
     m["drafts"] = await db.drafts.find({"matter_id": matter_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
     m["research"] = await db.research.find({"matter_id": matter_id}, {"_id": 0}).sort("created_at", -1).to_list(200)
@@ -238,8 +242,8 @@ async def get_matter(matter_id: str):
 
 
 @api_router.patch("/matters/{matter_id}")
-async def update_matter(matter_id: str, body: MatterUpdate):
-    m = await get_matter_or_404(matter_id)
+async def update_matter(matter_id: str, body: MatterUpdate, x_workspace_id: Optional[str] = Header(None)):
+    m = await get_matter_or_404(matter_id, x_workspace_id)
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     updates["updated_at"] = now_iso()
     if body.intake_answers:
@@ -251,13 +255,15 @@ async def update_matter(matter_id: str, body: MatterUpdate):
     if body.intake_complete:
         await db.matters.update_one({"id": matter_id}, {"$set": {"status": "lawyer_review_required"}})
         await log_event(matter_id, "intake_completed", {})
-    return await get_matter_or_404(matter_id)
+    return await get_matter_or_404(matter_id, x_workspace_id)
 
 
 @api_router.delete("/matters/{matter_id}")
-async def delete_matter(matter_id: str):
+async def delete_matter(matter_id: str, x_workspace_id: Optional[str] = Header(None)):
+    await get_matter_or_404(matter_id, x_workspace_id)
     await db.matters.delete_one({"id": matter_id})
-    await db.documents.update_many({"matter_id": matter_id}, {"$set": {"is_deleted": True}})
+    for c in (db.documents, db.drafts, db.research, db.comparisons, db.analytics, db.feedback, db.reports, db.chats):
+        await c.delete_many({"matter_id": matter_id})
     return {"deleted": True}
 
 
@@ -617,8 +623,10 @@ async def report(matter_id: str, body: ReportReq):
 
 # ---------------- analytics ----------------
 @api_router.get("/analytics/summary")
-async def analytics_summary():
-    matters = await db.matters.find({}, {"_id": 0}).to_list(1000)
+async def analytics_summary(x_workspace_id: Optional[str] = Header(None)):
+    ws = x_workspace_id or "public"
+    matters = await db.matters.find({"workspace_id": ws}, {"_id": 0}).to_list(1000)
+    mids = [m["id"] for m in matters]
     total = len(matters)
     by_problem = {}
     completed = 0
@@ -626,14 +634,15 @@ async def analytics_summary():
         by_problem[m["problem_label"]] = by_problem.get(m["problem_label"], 0) + 1
         if m.get("intake_complete"):
             completed += 1
-    events = await db.analytics.find({}, {"_id": 0}).to_list(5000)
+    mfilter = {"matter_id": {"$in": mids}}
+    events = await db.analytics.find(mfilter, {"_id": 0}).to_list(5000)
     by_event = {}
     for e in events:
         by_event[e["event_type"]] = by_event.get(e["event_type"], 0) + 1
-    fbs = await db.feedback.find({}, {"_id": 0}).to_list(1000)
+    fbs = await db.feedback.find(mfilter, {"_id": 0}).to_list(1000)
     helpful_yes = sum(1 for f in fbs if f.get("helpful") is True)
-    reports = await db.reports.count_documents({})
-    docs = await db.documents.find({"is_deleted": False}, {"_id": 0}).to_list(2000)
+    reports = await db.reports.count_documents(mfilter)
+    docs = await db.documents.find({"matter_id": {"$in": mids}, "is_deleted": False}, {"_id": 0}).to_list(2000)
     by_doc_type = {}
     for d in docs:
         by_doc_type[d["doc_type"]] = by_doc_type.get(d["doc_type"], 0) + 1
