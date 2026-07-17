@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 const INK = "#203727";
 const CREAM = "#fbfff4";
+const HERO_IMG = "https://static.prod-images.emergentagent.com/jobs/24a9988c-9f50-4232-8b87-cdd4daf87c63/images/e0b3a0d3c13982bf0874ffd9834b737535bc03c45370cc23c3f715426b2ad45e.png";
 
 const PROBLEMS = [
   { key: "redundancy", q: "Have you been made redundant?", icon: Briefcase },
@@ -89,11 +90,11 @@ export default function Landing() {
 
       {/* Nav */}
       <header className={`fixed inset-x-0 top-0 z-40 transition-colors duration-300 ${scrolled ? "border-b backdrop-blur-xl" : ""}`} style={scrolled ? { background: "rgba(251,255,244,0.75)", borderColor: "rgba(32,55,39,0.1)" } : {}}>
-        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-6">
+        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-6" style={{ color: scrolled ? INK : "#ffffff" }}>
           <span className="font-serif text-2xl font-medium tracking-tight">Employment</span>
           <nav className="flex items-center gap-1.5">
-            <button data-testid="nav-forms-link" onClick={() => nav("/forms")} className="hidden rounded-full px-4 py-2 text-sm transition-colors hover:bg-[#203727]/8 sm:block">Tribunal forms</button>
-            <button data-testid="open-dashboard-btn" onClick={() => nav("/app")} className="rounded-full border px-5 py-2 text-sm font-medium transition-colors hover:bg-[#203727] hover:text-[#fbfff4]" style={{ borderColor: "rgba(32,55,39,0.25)" }}>
+            <button data-testid="nav-forms-link" onClick={() => nav("/forms")} className="hidden rounded-full px-4 py-2 text-sm transition-colors hover:bg-white/15 sm:block">Tribunal forms</button>
+            <button data-testid="open-dashboard-btn" onClick={() => nav("/app")} className="rounded-full border px-5 py-2 text-sm font-medium transition-colors hover:bg-white/15" style={{ borderColor: scrolled ? "rgba(32,55,39,0.25)" : "rgba(255,255,255,0.4)" }}>
               Dashboard
             </button>
           </nav>
@@ -101,30 +102,34 @@ export default function Landing() {
       </header>
 
       {/* Hero */}
-      <section className="relative flex min-h-screen items-center">
-        <div className="mx-auto w-full max-w-7xl px-6 pt-28" style={{ transform: `translateY(${y * -0.12}px)`, opacity: Math.max(0, 1 - y / 700) }}>
+      <section className="relative flex min-h-screen items-center overflow-hidden">
+        <div className="absolute inset-0 -z-0">
+          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: `url(${HERO_IMG})`, transform: `translateY(${y * 0.25}px) scale(1.1)` }} />
+          <div className="absolute inset-0" style={{ background: "linear-gradient(to bottom, rgba(20,34,24,0.35) 0%, rgba(20,34,24,0.15) 40%, rgba(251,255,244,0.0) 62%, rgba(251,255,244,0.85) 90%, #fbfff4 100%)" }} />
+        </div>
+        <div className="relative z-10 mx-auto w-full max-w-7xl px-6 pt-28" style={{ transform: `translateY(${y * -0.12}px)`, opacity: Math.max(0, 1 - y / 700) }}>
           <div className="max-w-3xl animate-fade-up">
-            <div className="mb-6 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium" style={{ borderColor: "rgba(32,55,39,0.18)", background: "rgba(255,255,255,0.5)" }}>
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium text-white" style={{ borderColor: "rgba(255,255,255,0.3)", background: "rgba(255,255,255,0.12)", backdropFilter: "blur(8px)" }}>
               <ShieldCheck className="h-3.5 w-3.5" /> Supervised legal workflow — supports lawyers, never replaces judgement
             </div>
-            <h1 className="font-serif text-5xl font-light leading-[0.95] tracking-tight sm:text-6xl lg:text-7xl">
-              Employment claims,<br /><span className="italic" style={{ color: "#4a7a5a" }}>prepared with clarity.</span>
+            <h1 className="font-serif text-5xl font-light leading-[0.95] tracking-tight text-white sm:text-6xl lg:text-7xl" style={{ textShadow: "0 2px 24px rgba(20,34,24,0.35)" }}>
+              Employment claims,<br /><span className="italic" style={{ color: "#e7f3ea" }}>prepared with clarity.</span>
             </h1>
-            <p className="mt-8 max-w-xl text-lg leading-relaxed" style={{ color: "rgba(32,55,39,0.75)" }}>
+            <p className="mt-8 max-w-xl text-lg leading-relaxed text-white/90" style={{ textShadow: "0 1px 12px rgba(20,34,24,0.4)" }}>
               Guided client intake, issue identification, document review, legal research and tribunal form
               preparation — combined into one calm, supervised workflow for employment lawyers.
             </p>
             <div className="mt-10 flex flex-wrap gap-3">
-              <Button data-testid="hero-start-btn" size="lg" className="rounded-full px-8 hover:opacity-90" style={{ background: INK, color: CREAM }} onClick={() => document.getElementById("problems").scrollIntoView({ behavior: "smooth" })}>
+              <Button data-testid="hero-start-btn" size="lg" className="rounded-full px-8 hover:opacity-90" style={{ background: CREAM, color: INK }} onClick={() => document.getElementById("problems").scrollIntoView({ behavior: "smooth" })}>
                 Start a client intake <ArrowRight className="ml-1.5 h-4 w-4" />
               </Button>
-              <Button data-testid="hero-dashboard-btn" size="lg" variant="ghost" className="rounded-full border px-8 hover:bg-[#203727]/8" style={{ borderColor: "rgba(32,55,39,0.25)", color: INK }} onClick={() => nav("/app")}>
+              <Button data-testid="hero-dashboard-btn" size="lg" variant="ghost" className="rounded-full border px-8 text-white hover:bg-white/15 hover:text-white" style={{ borderColor: "rgba(255,255,255,0.4)" }} onClick={() => nav("/app")}>
                 Open dashboard
               </Button>
             </div>
           </div>
         </div>
-        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 text-xs uppercase tracking-[0.3em]" style={{ color: "rgba(32,55,39,0.4)" }}>Scroll</div>
+        <div className="absolute bottom-8 left-1/2 z-10 -translate-x-1/2 text-xs uppercase tracking-[0.3em] text-white/70">Scroll</div>
       </section>
 
       {/* Problem selector */}
