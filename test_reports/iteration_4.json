@@ -1,0 +1,33 @@
+{
+  "summary": "Verified new per-draft PDF download endpoint (GET /api/drafts/{id}.pdf) plus regressions for claim-form PDF, full-bundle export, homepage restyle, and core flows. All backend tests pass; all UI flows validated.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_draft_pdf.py",
+    "/app/backend/tests/test_claim_form_pdf.py",
+    "/app/test_reports/pytest/pytest_draft_pdf.xml",
+    "/app/test_reports/pytest/pytest_claim_form_pdf.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is ~953 lines — exceeds recommended 700-line ceiling; refactor into routers (matters, drafts, exports, ai).",
+    "Considerable duplication between export_claim_form_pdf and export_draft_pdf (reportlab setup, styles, escape helper). Extract shared _build_pdf(title, sections) helper.",
+    "GET /api/drafts/{draft_id}.pdf has no workspace check — acceptable per design note (unguessable UUID) but should be documented in a code comment for future auditors."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_draft_pdf.py (new)"
+  ],
+  "success_rate": {"backend": "100% (9/9 across draft-pdf + claim-form-pdf suites)", "frontend": "100% of tested flows"},
+  "test_credentials": "n/a — no auth. Workspace via X-Workspace-Id / localStorage cp_workspace_id.",
+  "seed_data_creation": "Ephemeral TEST_ prefixed matters under workspaces TEST_WS_draft_pdf, TEST_WS_claim_pdf, TEST_UI_WS_draftpdf_*; deleted post-test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Frontend Router uses /matter/:id (NOT /matter/:id/workspace) and /app for the Dashboard. Landing 'problem-card-*' creates matter and navigates to /intake/{id}. Drafts tab testid is 'tab-drafts'; draft-kind is a shadcn Select (role=combobox) — must be opened by clicking then picking a role=option (native select_option fails). PDF download testid pattern: download-draft-{draftId}. Verify PDFs via page.context.request.get() because window.open with Content-Disposition attachment doesn't fire load events.",
+  "verification_details": {
+    "backend": "test_draft_pdf.py: 3/3 passed (404 for missing id, generate+download grievance_letter draft returns 200 application/pdf 4118+ bytes with %PDF header, full-bundle export.pdf regression). test_claim_form_pdf.py: 6/6 passed (ET1/ET3 generation + download, 404 cases, export.pdf regression, workspace isolation).",
+    "ui_draft_pdf": "Landing (restyled scenic bg) → problem-card-redundancy → /intake/{id}. Direct nav /matter/{id} → tab-drafts → shadcn draft-kind Select → 'Grievance letter' → gen-draft. AI draft rendered in ~4s. download-draft-{id} button visible & clickable; PDF fetched via context.request = 200 application/pdf, %PDF header, 4118 bytes.",
+    "ui_regression": "export-pdf-btn present in matter header; GET /api/matters/{id}/export.pdf = 200 %PDF 2065 bytes. Dashboard (/app) delete-matter-{id} + confirm-delete-{id} works. respondent-intake-btn creates matter with party='respondent'. All landing testids (problem-card-redundancy, respondent-intake-btn, open-dashboard-btn, all-forms-btn) unchanged after restyle.",
+    "homepage_restyle": "Full-page scenic mountain/lake illustration renders correctly at 1920x1080; text remains readable with sufficient contrast; CTA buttons visible and clickable."
+  },
+  "rca of the issue": "n/a — additive feature verified working."
+}

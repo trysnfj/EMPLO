@@ -571,6 +571,7 @@ function DraftCard({ draft, reload }) {
       <Textarea data-testid={`draft-content-${draft.id}`} value={content} onChange={(e) => { setContent(e.target.value); setDirty(true); }} rows={8} className="font-sans text-sm" />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {dirty && <Button data-testid={`save-draft-${draft.id}`} size="sm" onClick={save}>Save edits</Button>}
+        <Button data-testid={`download-draft-${draft.id}`} size="sm" variant="outline" className="rounded-full" onClick={() => window.open(`${API}/drafts/${draft.id}.pdf`, "_blank")}><FileDown className="mr-1 h-4 w-4" /> Download PDF</Button>
         <Select value={draft.status} onValueChange={setStatus}><SelectTrigger data-testid={`draft-status-${draft.id}`} className="h-9 w-56"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(WORKFLOW_STATUSES).map(([k, v]) => <SelectItem key={k} value={k}>{v.label}</SelectItem>)}</SelectContent></Select>
         {draft.status !== "approved_for_use" && <Button data-testid={`approve-draft-${draft.id}`} size="sm" variant="outline" className="text-green-800" onClick={() => setStatus("approved_for_use")}><CheckCircle2 className="mr-1 h-4 w-4" /> Approve</Button>}
         <button data-testid={`del-draft-${draft.id}`} onClick={del} className="ml-auto text-slate-300 hover:text-red-500"><Trash2 className="h-4 w-4" /></button>

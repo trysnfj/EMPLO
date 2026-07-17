@@ -877,6 +877,52 @@ async def export_claim_form_pdf(matter_id: str):
     return Response(content=buf.read(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
+@api_router.get("/drafts/{draft_id}.pdf")
+async def export_draft_pdf(draft_id: str):
+    d = await db.drafts.find_one({"id": draft_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(404, "Draft not found")
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.lib import colors
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=18 * mm, bottomMargin=18 * mm,
+                            leftMargin=20 * mm, rightMargin=20 * mm, title=d.get("title", "Draft"))
+    ss = getSampleStyleSheet()
+    green = colors.HexColor("#166534")
+    h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=20, textColor=green, spaceAfter=4)
+    sub = ParagraphStyle("sub", parent=ss["Normal"], fontSize=9, textColor=colors.HexColor("#334155"))
+    body = ParagraphStyle("body", parent=ss["Normal"], fontSize=10.5, leading=15)
+    small = ParagraphStyle("small", parent=ss["Normal"], fontSize=8, textColor=colors.HexColor("#334155"))
+
+    def esc(t):
+        return (str(t or "")).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    src = {"ai": "Drafted by AI", "lawyer_edited": "Edited by lawyer", "client": "From client"}.get(d.get("source"), "Drafted by AI")
+    el = [Paragraph(esc(d.get("title", "Draft")), h1),
+          Paragraph(f"{src} · Status: {WORKFLOW_LABELS.get(d.get('status'), d.get('status'))} · "
+                    f"{datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}", sub),
+          Spacer(1, 6), HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")), Spacer(1, 6)]
+    for para in (d.get("content") or "").split("\n"):
+        if para.strip():
+            el.append(Paragraph(esc(para), body))
+        else:
+            el.append(Spacer(1, 6))
+    el.append(Spacer(1, 10))
+    el.append(HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")))
+    el.append(Paragraph("AI-assisted draft. Verify all facts, dates and legal authorities independently before use.", small))
+    doc.build(el)
+    buf.seek(0)
+    import re as _re
+    fname = _re.sub(r"[^A-Za-z0-9_.-]", "_", d.get("title", "draft")) + ".pdf"
+    return Response(content=buf.read(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+
 app.include_router(api_router)
 
 
