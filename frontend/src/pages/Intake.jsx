@@ -34,6 +34,7 @@ export default function Intake() {
   const setAns = (val) => setAnswers((a) => ({ ...a, [current.id]: val }));
 
   const canContinue = () => {
+    if (current?.optional) return true;
     const v = answers[current?.id];
     if (Array.isArray(v)) return v.length > 0;
     return v !== undefined && v !== "";
@@ -84,6 +85,10 @@ export default function Intake() {
         </div>
 
         <div key={current.id} className="animate-fade-up">
+          <div className="mb-2 flex items-center gap-2">
+            <span className="text-xs font-medium uppercase tracking-[0.2em] text-green-800">{current.section === "claimant" ? "Claimant" : current.section === "respondent" ? "Respondent (employer)" : "The claim"}</span>
+            {current.optional && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">Optional</span>}
+          </div>
           <h1 className="font-serif text-3xl font-semibold leading-tight tracking-tight text-slate-900 sm:text-4xl">
             {current.prompt}
           </h1>

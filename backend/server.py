@@ -236,9 +236,14 @@ async def get_matter(matter_id: str):
 
 @api_router.patch("/matters/{matter_id}")
 async def update_matter(matter_id: str, body: MatterUpdate):
-    await get_matter_or_404(matter_id)
+    m = await get_matter_or_404(matter_id)
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     updates["updated_at"] = now_iso()
+    if body.intake_answers:
+        name = (body.intake_answers.get("claimant_full_name") or "").strip()
+        if name:
+            updates["client_name"] = name
+            updates["title"] = f"{name} – {m['problem_label']}"
     await db.matters.update_one({"id": matter_id}, {"$set": updates})
     if body.intake_complete:
         await db.matters.update_one({"id": matter_id}, {"$set": {"status": "lawyer_review_required"}})
@@ -703,17 +708,28 @@ async def export_pdf(matter_id: str):
           Spacer(1, 6), HRFlowable(width="100%", color=colors.HexColor("#e2e8f0")), Spacer(1, 4)]
 
     qmap = {q["id"]: q for q in intake_mod.build_questions(m["problem_type"])}
-    el.append(Paragraph("Client facts", h2))
-    rows = []
-    for k, v in (m.get("intake_answers") or {}).items():
-        val = ", ".join(v) if isinstance(v, list) else v
-        rows.append([Paragraph(esc(qmap.get(k, {}).get("prompt", k)), small), Paragraph(esc(val), body)])
-    if rows:
+    answers = m.get("intake_answers") or {}
+
+    def facts_table(section):
+        rows = []
+        for k, v in answers.items():
+            if qmap.get(k, {}).get("section", "case") != section:
+                continue
+            val = ", ".join(v) if isinstance(v, list) else v
+            rows.append([Paragraph(esc(qmap.get(k, {}).get("prompt", k)), small), Paragraph(esc(val), body)])
+        if not rows:
+            return None
         t = Table(rows, colWidths=[70 * mm, 100 * mm])
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#eef2f7")),
                                ("BOTTOMPADDING", (0, 0), (-1, -1), 5), ("TOPPADDING", (0, 0), (-1, -1), 5)]))
-        el.append(t)
+        return t
+
+    for sec_key, sec_label in (("claimant", "Claimant"), ("respondent", "Respondent"), ("case", "The claim & events")):
+        tbl = facts_table(sec_key)
+        if tbl is not None:
+            el.append(Paragraph(sec_label, h2))
+            el.append(tbl)
 
     if m.get("chronology"):
         c = m["chronology"]

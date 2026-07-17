@@ -15,7 +15,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import {
   ArrowLeft, Sparkles, FileText, Upload, Trash2, GitCompare, Search, PenLine, Activity,
   ListChecks, AlertTriangle, CheckCircle2, Download, Flag, Loader2, Plus, Scale, ClipboardList,
-  MessageCircle, Send, FileDown,
+  MessageCircle, Send, FileDown, User, Building2,
 } from "lucide-react";
 
 const DOC_TYPES = ["Employment contract", "Redundancy letter", "Dismissal letter", "Settlement agreement",
@@ -134,17 +134,7 @@ export default function Matter() {
                   (often three months less one day). Verify all limitation dates independently — do not rely on any calculated date.
                 </LimitationWarning>
               )}
-              <Section title="Client facts" icon={ClipboardList}>
-                <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
-                  {Object.entries(answers).map(([k, v]) => (
-                    <div key={k} className="border-b border-slate-50 py-1.5">
-                      <dt className="text-xs text-slate-400">{qmap[k]?.prompt || k}</dt>
-                      <dd className="text-sm font-medium text-slate-800">{Array.isArray(v) ? v.join(", ") : (v || "—")}</dd>
-                    </div>
-                  ))}
-                  {Object.keys(answers).length === 0 && <Empty>No intake answers yet.</Empty>}
-                </dl>
-              </Section>
+              <FactsSections answers={answers} qmap={qmap} />
               <FeedbackCard matterId={id} />
             </div>
             <div className="space-y-4">
@@ -255,6 +245,42 @@ const Field = ({ label, items, color }) => (items?.length ? (
   <div><p className="text-xs font-medium uppercase tracking-wider text-slate-400">{label}</p>
     <ul className="mt-1 space-y-1">{items.map((x, i) => <li key={i} className="flex gap-2 text-slate-700"><span className={color}>•</span> {x}</li>)}</ul></div>
 ) : null);
+
+function FactsSections({ answers, qmap }) {
+  const groups = { claimant: [], respondent: [], case: [] };
+  Object.entries(answers).forEach(([k, v]) => {
+    const sec = qmap[k]?.section || "case";
+    groups[sec] ? groups[sec].push([k, v]) : groups.case.push([k, v]);
+  });
+  const card = (title, icon, entries, accent) => (
+    <div className="rounded-xl border border-slate-200 bg-white">
+      <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
+        <span className={`flex h-7 w-7 items-center justify-center rounded-md ${accent}`}>{icon}</span>
+        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+      </div>
+      <div className="p-5">
+        {entries.length === 0 ? <Empty>No details captured yet.</Empty> : (
+          <dl className="grid gap-x-8 gap-y-2 sm:grid-cols-2">
+            {entries.map(([k, v]) => (
+              <div key={k} className="border-b border-slate-50 py-1.5">
+                <dt className="text-xs text-slate-400">{qmap[k]?.prompt || k}</dt>
+                <dd className="text-sm font-medium text-slate-800">{Array.isArray(v) ? v.join(", ") : (v || "—")}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    </div>
+  );
+  if (Object.keys(answers).length === 0) return <Section title="Client facts" icon={ClipboardList}><Empty>No intake answers yet.</Empty></Section>;
+  return (
+    <div className="space-y-4" data-testid="facts-sections">
+      {card("Claimant", <User className="h-4 w-4 text-white" />, groups.claimant, "bg-green-800")}
+      {card("Respondent (employer)", <Building2 className="h-4 w-4 text-white" />, groups.respondent, "bg-slate-700")}
+      {groups.case.length > 0 && card("The claim & events", <ClipboardList className="h-4 w-4 text-white" />, groups.case, "bg-blue-700")}
+    </div>
+  );
+}
 
 function FeedbackCard({ matterId }) {
   const [done, setDone] = useState(false);

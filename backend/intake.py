@@ -23,12 +23,26 @@ def _q(qid, prompt, why, qtype="text", options=None, condition=None, placeholder
 
 
 BASE = [
+    _q("claimant_full_name", "What is the claimant's full name?",
+       "The tribunal needs the full legal name of the person bringing the claim (the claimant).", "text",
+       placeholder="e.g. Jane Marie Doe"),
+    _q("claimant_email", "What is the best email address for the claimant?",
+       "Used for correspondence about the matter. You can leave this blank for now.", "text",
+       placeholder="name@example.com"),
+    _q("claimant_phone", "What is a contact phone number for the claimant?",
+       "An optional contact number for the claimant.", "text", placeholder="07…"),
+    _q("claimant_address", "What is the claimant's address?",
+       "The tribunal form requires the claimant's postal address. You can add this later.", "textarea",
+       placeholder="House/flat, street, town, postcode"),
     _q("employment_status", "What is (or was) your employment status?",
        "Your legal rights depend heavily on whether you are an employee, worker or self-employed.",
        "single_select", ["Employee", "Worker", "Self-employed / contractor", "Agency worker", "Not sure"]),
-    _q("employer_name", "What is the name of your employer?",
-       "We need the correct legal name of the organisation for any claim or correspondence.", "text",
+    _q("employer_name", "What is the name of your employer (the respondent)?",
+       "We need the correct legal name of the organisation the claim is against.", "text",
        placeholder="e.g. Acme Retail Ltd"),
+    _q("respondent_address", "What is the employer's (respondent's) address?",
+       "The tribunal form requires the respondent's address. You can add this later.", "textarea",
+       placeholder="Registered office or workplace address"),
     _q("job_title", "What is (or was) your job title?",
        "This helps establish your role, duties and seniority.", "text", placeholder="e.g. Store Supervisor"),
     _q("start_date", "When did your employment start?",
@@ -167,8 +181,37 @@ ISSUE_SPECIFIC = {
 }
 
 
+SECTION_MAP = {
+    # Claimant (the employee bringing the claim)
+    "claimant_full_name": "claimant", "claimant_email": "claimant", "claimant_phone": "claimant",
+    "claimant_address": "claimant", "employment_status": "claimant", "job_title": "claimant",
+    "start_date": "claimant", "employment_status_now": "claimant", "end_date": "claimant",
+    "desired_outcome": "claimant", "key_events": "claimant", "situation": "claimant",
+    "what_happened": "claimant", "characteristics": "claimant", "claim_type": "claimant", "claim_details": "claimant",
+    # Respondent (the employer)
+    "employer_name": "respondent", "respondent_address": "respondent", "redundancy_reason": "respondent",
+    "consultation": "respondent", "selection": "respondent", "alternatives": "respondent",
+    "redundancy_pay": "respondent", "others_affected": "respondent", "dismissal_reason": "respondent",
+    "dismissal_type": "respondent", "warnings": "respondent", "disciplinary": "respondent",
+    "notice": "respondent", "comparator": "respondent", "decision": "respondent", "decision_date": "respondent",
+}
+
+OPTIONAL_IDS = {"claimant_email", "claimant_phone", "claimant_address", "respondent_address"}
+
+
 def build_questions(problem_type):
     issue = ISSUE_SPECIFIC.get(problem_type, [])
     if problem_type in ("settlement", "unsure"):
-        return BASE[:4] + issue + [PROCESS[6]]  # lighter flow
-    return BASE + issue + PROCESS
+        light_ids = {"claimant_full_name", "claimant_email", "claimant_phone", "claimant_address",
+                     "employment_status", "employer_name", "respondent_address", "job_title"}
+        base = [q for q in BASE if q["id"] in light_ids]
+        qs = base + issue + [PROCESS[6]]
+    else:
+        qs = BASE + issue + PROCESS
+    out = []
+    for q in qs:
+        q = dict(q)
+        q["section"] = SECTION_MAP.get(q["id"], "case")
+        q["optional"] = q["id"] in OPTIONAL_IDS
+        out.append(q)
+    return out
