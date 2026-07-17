@@ -77,9 +77,13 @@ async def llm_json(user_prompt, system=None, temperature=0.2, max_tokens=3000):
         {"role": "system", "content": full_system},
         {"role": "user", "content": user_prompt},
     ]
-    raw = await _chat(messages, temperature, max_tokens)
-    try:
-        return _extract_json(raw)
-    except Exception as e:
-        logger.error(f"JSON parse failed: {e}; raw={raw[:400]}")
-        raise
+    last_err = None
+    for attempt in range(2):
+        raw = await _chat(messages, temperature, max_tokens)
+        try:
+            return _extract_json(raw)
+        except Exception as e:
+            last_err = e
+            logger.warning(f"JSON parse failed (attempt {attempt+1}): {e}; raw={raw[:300]}")
+    logger.error(f"JSON parse failed after retries: {last_err}")
+    raise last_err
