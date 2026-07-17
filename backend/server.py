@@ -114,6 +114,7 @@ class MatterCreate(BaseModel):
     problem_type: str
     client_name: Optional[str] = "New client"
     title: Optional[str] = None
+    party: Optional[str] = "claimant"
 
 
 class MatterUpdate(BaseModel):
@@ -193,10 +194,12 @@ async def create_matter(body: MatterCreate):
     if body.problem_type not in intake_mod.PROBLEM_TYPES:
         raise HTTPException(400, "Unknown problem type")
     label = intake_mod.PROBLEM_TYPES[body.problem_type]
+    party = body.party or "claimant"
     m = {
         "id": str(uuid.uuid4()),
         "problem_type": body.problem_type,
         "problem_label": label,
+        "party": party,
         "title": body.title or f"{body.client_name} – {label}",
         "client_name": body.client_name,
         "status": "information_required",
@@ -210,7 +213,7 @@ async def create_matter(body: MatterCreate):
         "updated_at": now_iso(),
     }
     await db.matters.insert_one(dict(m))
-    await log_event(m["id"], "matter_created", {"problem_type": body.problem_type})
+    await log_event(m["id"], "matter_created", {"problem_type": body.problem_type, "party": party})
     return clean(m)
 
 
@@ -240,7 +243,7 @@ async def update_matter(matter_id: str, body: MatterUpdate):
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     updates["updated_at"] = now_iso()
     if body.intake_answers:
-        name = (body.intake_answers.get("claimant_full_name") or "").strip()
+        name = (body.intake_answers.get("claimant_full_name") or body.intake_answers.get("respondent_org_name") or "").strip()
         if name:
             updates["client_name"] = name
             updates["title"] = f"{name} – {m['problem_label']}"
@@ -299,12 +302,18 @@ async def gen_chronology(matter_id: str):
     m = await get_matter_or_404(matter_id)
     prompt = (
         "Using ONLY the client-supplied facts below, produce a structured chronology and case summary for a "
-        "UK employment lawyer. Do not invent any dates or facts. If a date is unknown, use null.\n\n"
+        "UK employment lawyer. The client may describe events in any order and with vague dates "
+        "(e.g. 'early January', 'a few weeks later'). Your job is to arrange the events into a clear "
+        "chronological timeline (earliest first). Normalise dates the client gives to YYYY-MM-DD where you can do so "
+        "confidently; if a date is only approximate write your best estimate and set approximate=true; if a date is "
+        "genuinely unknown use null and place undated events at the end. Never invent facts or exact dates that were "
+        "not implied by the client.\n\n"
         f"FACTS:\n{_facts_block(m)}\n\nDOCUMENTS:\n{await _docs_block(matter_id)}\n\n"
         'Return JSON: {"summary": "2-4 sentence neutral case summary", '
-        '"timeline": [{"date": "YYYY-MM-DD or null", "event": "...", "source": "client|document"}], '
+        '"timeline": [{"date": "YYYY-MM-DD or null", "approximate": true|false, "event": "...", "source": "client|document"}], '
         '"parties": {"claimant": "...", "respondent": "..."}, '
-        '"key_dates": [{"label": "...", "date": "YYYY-MM-DD or null", "note": "...", "is_limitation": true|false}]}'
+        '"key_dates": [{"label": "...", "date": "YYYY-MM-DD or null", "note": "...", "is_limitation": true|false}]}. '
+        "The timeline array MUST already be sorted in chronological order."
     )
     try:
         data = await llm_json(prompt)
@@ -344,25 +353,40 @@ async def gen_issues(matter_id: str):
 @api_router.post("/matters/{matter_id}/claim-form")
 async def gen_claim_form(matter_id: str):
     m = await get_matter_or_404(matter_id)
-    prompt = (
-        "You are helping a UK employment lawyer prepare DRAFT wording for an Employment Tribunal claim form (ET1). "
-        "Map the client-supplied facts to the relevant ET1 sections. Use ONLY supplied facts. "
-        "Where a section cannot be completed, set content to '' and add it to missing. "
-        "Suggested wording is AI-generated and must be reviewed. Do not fabricate anything.\n\n"
-        f"FACTS:\n{_facts_block(m)}\n\n"
-        'Return JSON: {"sections": [{"key": "claimant_details|respondent_details|employment_details|'
-        'acas_early_conciliation|claim_type|what_happened|remedy_sought", "label": "...", '
-        '"content": "draft wording or empty string", "needs_clarification": true|false, "note": "..."}], '
-        '"inconsistencies": ["facts that appear inconsistent"], "missing": ["facts still required"]}'
-    )
+    if m.get("party") == "respondent":
+        prompt = (
+            "You are helping a UK employment lawyer prepare DRAFT wording for an Employment Tribunal RESPONSE form (ET3). "
+            "Map the respondent-supplied facts to the relevant ET3 sections. Use ONLY supplied facts. "
+            "Where a section cannot be completed, set content to '' and add it to missing. "
+            "Suggested wording is AI-generated and must be reviewed. Do not fabricate anything.\n\n"
+            f"FACTS:\n{_facts_block(m)}\n\n"
+            'Return JSON: {"sections": [{"key": "respondent_details|claimant_and_acas|employment_dates|'
+            'early_conciliation|do_you_resist_the_claim|grounds_of_resistance|other_information", "label": "...", '
+            '"content": "draft wording or empty string", "needs_clarification": true|false, "note": "..."}], '
+            '"inconsistencies": ["facts that appear inconsistent"], "missing": ["facts still required"]}'
+        )
+        form_ref = "ET3"
+    else:
+        prompt = (
+            "You are helping a UK employment lawyer prepare DRAFT wording for an Employment Tribunal claim form (ET1). "
+            "Map the client-supplied facts to the relevant ET1 sections. Use ONLY supplied facts. "
+            "Where a section cannot be completed, set content to '' and add it to missing. "
+            "Suggested wording is AI-generated and must be reviewed. Do not fabricate anything.\n\n"
+            f"FACTS:\n{_facts_block(m)}\n\n"
+            'Return JSON: {"sections": [{"key": "claimant_details|respondent_details|employment_details|'
+            'acas_early_conciliation|claim_type|what_happened|remedy_sought", "label": "...", '
+            '"content": "draft wording or empty string", "needs_clarification": true|false, "note": "..."}], '
+            '"inconsistencies": ["facts that appear inconsistent"], "missing": ["facts still required"]}'
+        )
+        form_ref = "ET1"
     try:
         data = await llm_json(prompt, max_tokens=3500)
     except Exception:
         raise HTTPException(502, "The AI model could not draft the form. Please try again.")
-    data["form_ref"] = "ET1"
+    data["form_ref"] = form_ref
     data["generated_at"] = now_iso()
     await db.matters.update_one({"id": matter_id}, {"$set": {"claim_form": data, "updated_at": now_iso()}})
-    await log_event(matter_id, "claim_form_generated", {})
+    await log_event(matter_id, "claim_form_generated", {"form": form_ref})
     return data
 
 

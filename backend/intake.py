@@ -12,6 +12,7 @@ PROBLEM_TYPES = {
     "claim_help": "I need help completing an employment claim",
     "settlement": "I am reviewing a settlement agreement",
     "unsure": "I am unsure what type of help I need",
+    "respondent_response": "I am responding to an employment tribunal claim",
 }
 
 
@@ -80,9 +81,9 @@ PROCESS = [
        "multi_select", ["Employment contract", "Dismissal / redundancy letter", "Settlement agreement",
                         "Grievance documents", "Appeal outcome", "Workplace policies", "Payslips",
                         "Correspondence with employer", "None yet"]),
-    _q("key_events", "Please describe the key events and their dates, in order.",
-       "A clear timeline is essential. Include what happened, when, and who was involved.",
-       "textarea", placeholder="e.g. 3 Jan – told role at risk; 20 Jan – consultation meeting; 5 Feb – dismissed"),
+    _q("key_events", "What are the key events? Just list them — we'll arrange them into a timeline for you.",
+       "You don't need to put these in order or work out exact dates. Simply describe what happened and include any dates you remember; the system will sort them chronologically for you.",
+       "textarea", placeholder="e.g. I was told my role was at risk in early January. There was a meeting about it on 20 January. I was dismissed on 5 February."),
     _q("desired_outcome", "What outcome are you hoping for?",
        "This shapes the advice and any remedy sought.",
        "multi_select", ["Compensation", "Reinstatement / re-engagement", "A reference", "An apology",
@@ -181,6 +182,61 @@ ISSUE_SPECIFIC = {
 }
 
 
+RESPONDENT = [
+    _q("respondent_org_name", "What is the name of the responding organisation (the respondent)?",
+       "The tribunal needs the correct legal name of the organisation responding to the claim.", "text",
+       placeholder="e.g. Acme Retail Ltd"),
+    _q("respondent_contact_name", "Who is the main contact for the respondent?",
+       "The person the tribunal and ACAS should correspond with.", "text", placeholder="e.g. HR Manager name"),
+    _q("respondent_address", "What is the respondent's address?",
+       "The tribunal form (ET3) requires the respondent's address.", "textarea",
+       placeholder="Registered office or workplace address"),
+    _q("respondent_email", "What is the best email address for the respondent?",
+       "Used for correspondence. You can leave this blank for now.", "text", placeholder="hr@example.com"),
+    _q("respondent_type", "What type of organisation is the respondent?",
+       "This affects how the response and liability are handled.", "single_select",
+       ["Limited company", "LLP / partnership", "Sole trader", "Public body", "Charity", "Other"]),
+    _q("num_employees", "Roughly how many people does the respondent employ?",
+       "Some obligations (for example collective consultation) depend on size.", "single_select",
+       ["1–9", "10–49", "50–249", "250+", "Not sure"]),
+    _q("received_claim", "Have you received the claim form (ET1)?",
+       "You normally have 28 days from the date the claim was sent to respond using form ET3.", "single_select",
+       ["Yes – ET1 received", "No", "Not sure"]),
+    _q("claim_date_received", "What date did you receive the claim?",
+       "The 28-day response deadline runs from this date. It must be verified by your lawyer.", "date",
+       condition={"field": "received_claim", "op": "eq", "value": "Yes – ET1 received"}),
+    _q("acas_number", "What is the ACAS Early Conciliation certificate number (if known)?",
+       "The claim should reference an ACAS certificate; the number helps confirm the process was followed.", "text",
+       placeholder="e.g. R123456/24/12"),
+    _q("resist_claim", "Do you intend to resist the claim?",
+       "This is the central question on the ET3 — whether you defend all, part, or none of the claim.", "single_select",
+       ["Resist the whole claim", "Resist part of the claim", "Do not resist / concede", "Not sure"]),
+    _q("claimant_named", "What is the name of the claimant (the person bringing the claim)?",
+       "Identifies who the claim is from.", "text", placeholder="e.g. Jane Doe"),
+    _q("employment_dates_agree", "Do you agree with the claimant's employment dates?",
+       "Disputes about start/end dates affect length of service and some rights.", "single_select",
+       ["Agree", "Dispute the dates", "Not sure"]),
+    _q("agreed_start_date", "What start date do you say applies?",
+       "The respondent's position on when employment began.", "date",
+       condition={"field": "employment_dates_agree", "op": "eq", "value": "Dispute the dates"}),
+    _q("agreed_end_date", "What end date do you say applies?",
+       "The respondent's position on when employment ended.", "date",
+       condition={"field": "employment_dates_agree", "op": "eq", "value": "Dispute the dates"}),
+    _q("respondent_reason", "What was the reason for the dismissal or action complained of?",
+       "The reason relied on is central to defending a dismissal claim.", "textarea"),
+    _q("grounds_of_resistance", "Summarise the grounds on which you resist the claim.",
+       "This becomes the core of the ET3 response. Use only facts you can support.", "textarea",
+       placeholder="e.g. genuine redundancy, fair process followed, consultation carried out…"),
+    _q("respondent_documents", "Which documents do you have available?",
+       "These support the response and any defence.", "multi_select",
+       ["Claim form (ET1) received", "Employment contract", "Dismissal / redundancy letter", "Grievance documents",
+        "Appeal outcome", "Workplace policies", "Correspondence with claimant", "Notes of meetings", "None yet"]),
+    _q("respondent_deadline", "Are you aware of the 28-day response deadline?",
+       "An ET3 is normally due within 28 days of the claim being sent. A late response can be rejected. This must be verified by your lawyer.",
+       "single_select", ["Yes – the deadline is approaching", "Not sure", "No"]),
+]
+
+
 SECTION_MAP = {
     # Claimant (the employee bringing the claim)
     "claimant_full_name": "claimant", "claimant_email": "claimant", "claimant_phone": "claimant",
@@ -188,26 +244,34 @@ SECTION_MAP = {
     "start_date": "claimant", "employment_status_now": "claimant", "end_date": "claimant",
     "desired_outcome": "claimant", "key_events": "claimant", "situation": "claimant",
     "what_happened": "claimant", "characteristics": "claimant", "claim_type": "claimant", "claim_details": "claimant",
+    "claimant_named": "claimant", "employment_dates_agree": "claimant",
+    "agreed_start_date": "claimant", "agreed_end_date": "claimant",
     # Respondent (the employer)
     "employer_name": "respondent", "respondent_address": "respondent", "redundancy_reason": "respondent",
     "consultation": "respondent", "selection": "respondent", "alternatives": "respondent",
     "redundancy_pay": "respondent", "others_affected": "respondent", "dismissal_reason": "respondent",
     "dismissal_type": "respondent", "warnings": "respondent", "disciplinary": "respondent",
     "notice": "respondent", "comparator": "respondent", "decision": "respondent", "decision_date": "respondent",
+    "respondent_org_name": "respondent", "respondent_contact_name": "respondent", "respondent_email": "respondent",
+    "respondent_type": "respondent", "num_employees": "respondent", "respondent_reason": "respondent",
 }
 
-OPTIONAL_IDS = {"claimant_email", "claimant_phone", "claimant_address", "respondent_address"}
+OPTIONAL_IDS = {"claimant_email", "claimant_phone", "claimant_address", "respondent_address",
+                "respondent_email", "acas_number"}
 
 
 def build_questions(problem_type):
-    issue = ISSUE_SPECIFIC.get(problem_type, [])
-    if problem_type in ("settlement", "unsure"):
-        light_ids = {"claimant_full_name", "claimant_email", "claimant_phone", "claimant_address",
-                     "employment_status", "employer_name", "respondent_address", "job_title"}
-        base = [q for q in BASE if q["id"] in light_ids]
-        qs = base + issue + [PROCESS[6]]
+    if problem_type == "respondent_response":
+        qs = RESPONDENT
     else:
-        qs = BASE + issue + PROCESS
+        issue = ISSUE_SPECIFIC.get(problem_type, [])
+        if problem_type in ("settlement", "unsure"):
+            light_ids = {"claimant_full_name", "claimant_email", "claimant_phone", "claimant_address",
+                         "employment_status", "employer_name", "respondent_address", "job_title"}
+            base = [q for q in BASE if q["id"] in light_ids]
+            qs = base + issue + [PROCESS[6]]
+        else:
+            qs = BASE + issue + PROCESS
     out = []
     for q in qs:
         q = dict(q)

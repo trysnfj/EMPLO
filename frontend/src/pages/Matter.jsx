@@ -175,7 +175,7 @@ export default function Matter() {
                   <div className="mt-4 space-y-0">
                     {(m.chronology.timeline || []).map((t, i) => (
                       <div key={i} className="flex gap-4 border-l-2 border-slate-200 py-2 pl-4">
-                        <span className="w-24 shrink-0 font-mono text-xs text-slate-500">{t.date || "undated"}</span>
+                        <span className="w-28 shrink-0 font-mono text-xs text-slate-500">{t.date ? `${t.approximate ? "~" : ""}${t.date}` : "undated"}</span>
                         <span className="text-sm text-slate-700">{t.event} <span className="text-xs text-slate-400">({t.source})</span></span>
                       </div>
                     ))}
