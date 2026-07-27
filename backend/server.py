@@ -19,6 +19,7 @@ load_dotenv(ROOT_DIR / '.env')
 from llm import llm_text, llm_json, SYSTEM_GUARDRAIL, OLLAMA_MODEL
 import intake as intake_mod
 import govforms
+import et1form
 
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
@@ -877,7 +878,7 @@ async def export_claim_form_pdf(matter_id: str):
     return Response(content=buf.read(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
-@api_router.get("/drafts/{draft_id}.pdf")
+app.include_router(api_router)
 async def export_draft_pdf(draft_id: str):
     d = await db.drafts.find_one({"id": draft_id}, {"_id": 0})
     if not d:
