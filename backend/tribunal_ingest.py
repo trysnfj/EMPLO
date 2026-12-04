@@ -64,7 +64,9 @@ STATE_ID = "govuk_et"
 USER_AGENT = "ClaimPath-TribunalIngest/1.0"
 
 CASE_NO_RE = re.compile(r"\b\d{4,7}\s*/\s*\d{4}\b")
-JUDGE_RE = re.compile(r"Employment[ \t]+Judge[ \t]+([A-Z][A-Za-z'\-\.]+(?:[ \t]+[A-Z][A-Za-z'\-\.]+){0,3})")
+JUDGE_RE = re.compile(r"Employment[ \t]+Judge[ \t]+([A-Z][A-Za-z'\-\.]*(?:[ \t]+[A-Z][A-Za-z'\-\.]*){0,3})")
+JUDGE_STOP = {"Ms", "Mr", "Mrs", "Miss", "Dr", "Members", "Member", "Sitting", "Alone", "Date", "Dated", "Sent",
+              "Signed", "On", "JUDGMENT", "REASONS", "Approved", "Employment"}
 
 
 # --------------------------------------------------------------------------- utils
@@ -95,8 +97,13 @@ def parse_judge(text: str) -> Optional[str]:
     if not found:
         return None
     # the signature block ("Approved by: Employment Judge X") is usually last
-    name = found[-1].strip()
-    return re.split(r"\s+(?:Date|Dated|Sent|JUDGMENT|REASONS)\b", name)[0].strip() or None
+    tokens = []
+    for tok in found[-1].split():
+        if tok.rstrip(".:,") in JUDGE_STOP:
+            break
+        tokens.append(tok)
+    # a lone initial ("B") is not a name
+    return " ".join(tokens) if tokens and len(tokens[-1].rstrip(".")) > 1 else None
 
 
 def month_windows(start: date, end: date) -> List[Tuple[date, date]]:

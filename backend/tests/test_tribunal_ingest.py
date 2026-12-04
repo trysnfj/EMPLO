@@ -113,6 +113,8 @@ def test_parse_judge_stops_at_line_end():
     assert ti.parse_judge("Approved by:\nEmployment Judge James\nNorth East Region") == "James"
     assert ti.parse_judge("Before: Employment Judge A Smith\n...\nEmployment Judge KJ Palmer\n12 May") == "KJ Palmer"
     assert ti.parse_judge("no judge here") is None
+    assert ti.parse_judge("Employment Judge B Campbell Ms N Smith Care Ltd") == "B Campbell"
+    assert ti.parse_judge("Employment Judge A Smith Date: 1 May 2026") == "A Smith"
 
 
 def test_month_windows_cover_range_inclusively():

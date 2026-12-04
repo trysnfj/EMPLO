@@ -7,6 +7,8 @@ import Intake from "@/pages/Intake";
 import Matter from "@/pages/Matter";
 import Forms from "@/pages/Forms";
 import Analytics from "@/pages/Analytics";
+import Decisions from "@/pages/Decisions";
+import Decision from "@/pages/Decision";
 
 function App() {
   return (
@@ -20,6 +22,8 @@ function App() {
           <Route path="/matter/:id" element={<Matter />} />
           <Route path="/forms" element={<Forms />} />
           <Route path="/analytics" element={<Analytics />} />
+          <Route path="/decisions" element={<Decisions />} />
+          <Route path="/decisions/:slug" element={<Decision />} />
         </Routes>
       </BrowserRouter>
       <Toaster position="top-right" richColors />
