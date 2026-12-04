@@ -6,9 +6,10 @@
   "main": "src/index.js",
   "compatibility_date": "2025-09-01",
 
-  // Builds the React app in "case law only" mode, served as static assets.
+  // Builds the React app in "case law only" mode, served as static assets. The Emergent visual-edits package
+  // (editor tooling, fetched from assets.emergent.sh) is dropped from the build copy: the site does not need it.
   "build": {
-    "command": "cd ../frontend && yarn install --network-timeout 600000 && CI=false GENERATE_SOURCEMAP=false REACT_APP_BACKEND_URL= REACT_APP_CASE_LAW_ONLY=true yarn build"
+    "command": "cd ../frontend && npm pkg delete dependencies.@emergentbase/visual-edits devDependencies.@emergentbase/visual-edits && yarn install --network-timeout 600000 && CI=false GENERATE_SOURCEMAP=false REACT_APP_BACKEND_URL= REACT_APP_CASE_LAW_ONLY=true yarn build"
   },
   "assets": {
     "directory": "../frontend/build",
