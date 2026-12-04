@@ -38,7 +38,7 @@ const SEARCH_FIELDS = ["link", "title", "public_timestamp", "tribunal_decision_c
 const UA = "EMPLO-CaseLaw/1.0 (Cloudflare Worker)";
 const LOCK_MS = 300_000; // longer than any run; released as soon as a run ends
 const MAX_BODY_CHARS = 400_000;
-const DETAIL_CHUNK = 160; // statements per write batch: 40 decisions
+const DETAIL_CHUNK = 40; // decisions per write batch
 const HOUR = 3_600_000;
 
 const int = (v, d) => (v === undefined || v === null || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
@@ -183,33 +183,36 @@ export async function detailStep(db, cfg, budget) {
     try { return { p, content: await getJson(contentUrl(p.slug), budget, { tries: 1 }) }; } catch (e) { return { p, error: String(e) }; }
   });
   const now = new Date().toISOString();
-  const stmts = [];
+  const groups = []; // one group of statements per decision, never split across write batches
   for (const { p, content, error } of fetched) {
     if (error) {
       const attempts = p.attempts + 1;
-      stmts.push(db.prepare("UPDATE decisions SET attempts = ?2, detail_state = ?3 WHERE id = ?1").bind(p.id, attempts, attempts >= 3 ? 4 : 0));
+      groups.push([db.prepare("UPDATE decisions SET attempts = ?2, detail_state = ?3 WHERE id = ?1").bind(p.id, attempts, attempts >= 3 ? 4 : 0)]);
       stats.failed += 1;
       continue;
     }
     if (content === null) {
-      stmts.push(db.prepare("UPDATE decisions SET detail_state = 3, fetched_at = ?2 WHERE id = ?1").bind(p.id, now));
+      groups.push([db.prepare("UPDATE decisions SET detail_state = 3, fetched_at = ?2 WHERE id = ?1").bind(p.id, now)]);
       stats.gone += 1;
       continue;
     }
     const text = cleanText(content.details?.metadata?.hidden_indexable_content);
     const fact = factRow({ ...p, cats: (p.categories || "").split(",").filter(Boolean) }, content, text);
     const indexBody = !!text && (p.decision_date || "") >= cutoff;
-    stmts.push(db.prepare("UPDATE decisions SET judge = ?2, excerpt = ?3, summary = ?4, has_text = ?5, detail_state = ?6, fetched_at = ?7, attempts = 0 WHERE id = ?1")
-      .bind(p.id, fact.judge, makeExcerpt(text), fact.summary, indexBody ? 1 : 0, indexBody ? 1 : 2, now));
-    stmts.push(db.prepare("DELETE FROM decisions_fts WHERE rowid = ?1").bind(p.id));
-    stmts.push(db.prepare("INSERT INTO decisions_fts(rowid, title, body, judge) VALUES (?1, ?2, ?3, ?4)")
-      .bind(p.id, content.title || p.title, indexBody ? text.slice(0, MAX_BODY_CHARS) : "", fact.judge || ""));
-    stmts.push(factStmt(db, fact));
+    // The "done" flag (detail_state) is written last, so a decision whose batch is lost stays queued.
+    groups.push([
+      db.prepare("DELETE FROM decisions_fts WHERE rowid = ?1").bind(p.id),
+      db.prepare("INSERT INTO decisions_fts(rowid, title, body, judge) VALUES (?1, ?2, ?3, ?4)")
+        .bind(p.id, content.title || p.title, indexBody ? text.slice(0, MAX_BODY_CHARS) : "", fact.judge || ""),
+      factStmt(db, fact),
+      db.prepare("UPDATE decisions SET judge = ?2, excerpt = ?3, summary = ?4, has_text = ?5, detail_state = ?6, fetched_at = ?7, attempts = 0 WHERE id = ?1")
+        .bind(p.id, fact.judge, makeExcerpt(text), fact.summary, indexBody ? 1 : 0, indexBody ? 1 : 2, now),
+    ]);
     stats.fetched += 1;
   }
-  // Written in chunks (4 statements per decision), so no single transaction is heavy enough to overload D1.
-  for (let i = 0; i < stmts.length; i += DETAIL_CHUNK) {
-    const chunk = stmts.slice(i, i + DETAIL_CHUNK);
+  // Written DETAIL_CHUNK decisions at a time, so no single transaction is heavy enough to overload D1.
+  for (let i = 0; i < groups.length; i += DETAIL_CHUNK) {
+    const chunk = groups.slice(i, i + DETAIL_CHUNK).flat();
     stats.writes += rowsWritten(await withRetry(() => db.batch(chunk)));
   }
   return stats;
