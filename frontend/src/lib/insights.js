@@ -118,19 +118,23 @@ function solve(A, b) {
   return M.map((row, i) => row[n] / (row[i] || 1e-12));
 }
 
-/** The features a user can know before a hearing. */
+/**
+ * The features a user can know before a hearing. The year of the decision is deliberately not one of them:
+ * with uneven coverage across years it learned spurious trends and, extrapolated to recent years, inflated
+ * every forecast (it adds no predictive value on its own). Years are used only to test on unseen years.
+ */
 export function buildFeatureSpace(rows, maxCats = 28) {
   const counts = {};
   for (const r of rows) for (const c of r.cats) counts[c] = (counts[c] || 0) + r.n;
   const cats = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, maxCats).map(([c]) => c);
   const names = ["(baseline)", ...cats.map((c) => `cat:${c}`), "cat:other", "scotland",
     "claimant:represented", "claimant:unknown", "respondent:absent", "respondent:unknown",
-    ...RESPONDENT_TYPES.slice(1).map((t, i) => `rtype:${i + 1}`), "multiple claims", "year"];
+    ...RESPONDENT_TYPES.slice(1).map((t, i) => `rtype:${i + 1}`), "multiple claims"];
   const index = Object.fromEntries(names.map((n, i) => [n, i]));
   return { cats, names, index };
 }
 
-export function encode(space, x, yearRef = 2021) {
+export function encode(space, x) {
   const v = new Float64Array(space.names.length);
   const I = space.index;
   v[0] = 1;
@@ -144,7 +148,6 @@ export function encode(space, x, yearRef = 2021) {
   v[I["respondent:unknown"]] = x.rrep == null ? 1 : 0;
   if (x.rtype > 0 && I[`rtype:${x.rtype}`] !== undefined) v[I[`rtype:${x.rtype}`]] = 1;
   v[I["multiple claims"]] = x.cats.length > 1 ? 1 : 0;
-  v[I.year] = ((x.year || yearRef) - yearRef) / 5;
   return v;
 }
 
@@ -341,6 +344,6 @@ export const featureLabel = (name, categoryLabel) => {
   return {
     scotland: "Scotland", "claimant:represented": "Claimant represented", "claimant:unknown": "Claimant representation unknown",
     "respondent:absent": "Respondent unrepresented or absent", "respondent:unknown": "Respondent representation unknown",
-    "multiple claims": "More than one claim type", year: "Later year (per 5 years)",
+    "multiple claims": "More than one claim type",
   }[name] || name;
 };

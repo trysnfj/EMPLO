@@ -14,10 +14,9 @@ export function explainModel(model, categoryLabel, scenario) {
   if (!model || !model.ready) return [];
   const ev = model.evaluation;
   const label = (name) => featureLabel(name, categoryLabel);
-  const odds = model.odds.filter((o) => o.name !== "year" && Number.isFinite(o.or));
+  const odds = model.odds.filter((o) => Number.isFinite(o.or));
   const up = [...odds].sort((a, b) => b.beta - a.beta).slice(0, 3);
   const down = [...odds].sort((a, b) => a.beta - b.beta).slice(0, 3);
-  const yearOr = model.odds.find((o) => o.name === "year");
   const cats = model.space.cats.length;
   const sections = [];
 
@@ -38,7 +37,7 @@ export function explainModel(model, categoryLabel, scenario) {
       "Representation: whether the claimant had a representative (or it is unknown), and whether the respondent was unrepresented, absent or unknown.",
       `Type of employer: ${RESPONDENT_TYPES.slice(1).map(lower).join(", ")}, compared with other employers.`,
       "Whether the claim has more than one claim type.",
-      "Year of the decision, in steps of 5 years from 2021, so that changes over time are not mistaken for the effect of other inputs.",
+      "Not the year of the decision, deliberately. The decisions analysed are spread unevenly across years, and a year input learned trends that were not real: carried forward to recent years, it inflated every forecast. Success rates have changed little over time, so the model treats all years alike, and years are used only to test it on decisions it has not seen.",
     ],
   });
 
@@ -62,7 +61,7 @@ export function explainModel(model, categoryLabel, scenario) {
     title: "Reading the weights as odds ratios",
     paras: [
       "Odds are the chance of winning divided by the chance of losing: 50% is odds of 1, 75% is odds of 3. Raising e to the power of a weight gives an odds ratio: how much that input multiplies the odds, with the other inputs held the same. An odds ratio above 1 makes success more likely; below 1, less likely.",
-      `In the current model the inputs that raise the odds most are ${up.map((o) => `${label(o.name)} (x${o.or.toFixed(2)})`).join(", ")}; those that lower them most are ${down.map((o) => `${label(o.name)} (x${o.or.toFixed(2)})`).join(", ")}.${yearOr ? ` Each 5 years later multiplies the odds by ${yearOr.or.toFixed(2)}.` : ""}`,
+      `In the current model the inputs that raise the odds most are ${up.map((o) => `${label(o.name)} (x${o.or.toFixed(2)})`).join(", ")}; those that lower them most are ${down.map((o) => `${label(o.name)} (x${o.or.toFixed(2)})`).join(", ")}.`,
       "These are associations in published decisions, not causes. Representation, for example, may go with stronger cases rather than make them stronger.",
     ],
   });
