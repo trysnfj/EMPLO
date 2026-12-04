@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { TrendingUp, Info, Lock } from "lucide-react";
+import { TrendingUp, Info } from "lucide-react";
 import { Nav } from "@/components/Nav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -13,8 +12,6 @@ import {
   Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { PREDICTOR } from "@/constants/testIds";
-
-const PRICE = "£19";
 
 // Claim types follow the jurisdiction categories used on GOV.UK tribunal decisions.
 export const CLAIM_TYPES = [
@@ -67,7 +64,6 @@ const Field = ({ id, label, children }) => (
 
 export default function Predictor() {
   const [form, setForm] = useState({ claimType: "", salary: "", service: "", industry: "", jobTitle: "" });
-  const [consent, setConsent] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
@@ -81,7 +77,6 @@ export default function Predictor() {
     if (form.service === "" || !Number.isFinite(service) || service < 0 || service > 60) return "Please enter your length of service in years.";
     if (!form.industry) return "Please select your employer's industry.";
     if (!form.jobTitle.trim()) return "Please enter your job title.";
-    if (!consent) return "Please confirm you understand the cancellation terms before continuing.";
     return "";
   };
 
@@ -90,7 +85,7 @@ export default function Predictor() {
     const msg = validate();
     setError(msg);
     if (msg) return;
-    // Payment checkout and the prediction service are not connected yet.
+    // The prediction service is not connected yet.
     setSubmitted(true);
   };
 
@@ -163,22 +158,6 @@ export default function Predictor() {
               value={form.jobTitle} onChange={set("jobTitle")} data-testid={PREDICTOR.jobTitleInput} />
           </Field>
 
-          <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
-            <Checkbox id="consent" checked={consent} onCheckedChange={(v) => setConsent(v === true)}
-              className="mt-0.5" data-testid={PREDICTOR.consentCheckbox} />
-            <Label htmlFor="consent" className="text-sm font-normal leading-relaxed text-slate-700">
-              I ask for my report to be delivered immediately after payment, and I understand that I will lose my
-              14-day right to cancel once it has been delivered. My rights if a report is faulty or not as described
-              are not affected.
-            </Label>
-          </div>
-
-          <p className="text-sm text-slate-600">
-            One-off payment of {PRICE}. See our{" "}
-            <Link to="/terms" className="font-medium text-green-800 underline underline-offset-2 hover:text-green-900"
-              data-testid={PREDICTOR.termsLink}>Terms &amp; Conditions</Link>.
-          </p>
-
           {error && (
             <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900"
               data-testid={PREDICTOR.formError}>{error}</p>
@@ -188,13 +167,13 @@ export default function Predictor() {
             <div role="status" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"
               data-testid={PREDICTOR.pendingNotice}>
               <Info className="mt-0.5 h-4 w-4 shrink-0" />
-              Payments and predictions are not live yet. You have not been charged. Your details have not been saved.
+              Predictions are not live yet. Your details have not been saved.
             </div>
           )}
 
           <Button type="submit" size="lg" className="w-full bg-green-800 text-white hover:bg-green-900"
             data-testid={PREDICTOR.submitButton}>
-            <Lock className="mr-2 h-4 w-4" /> Predict My Outcome
+            Predict My Outcome
           </Button>
 
           <p className="text-center text-xs text-slate-500">

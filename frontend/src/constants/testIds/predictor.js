@@ -8,8 +8,6 @@ export const PREDICTOR = {
 	serviceInput: 'predictor-service-input',
 	industrySelect: 'predictor-industry-select',
 	jobTitleInput: 'predictor-job-title-input',
-	consentCheckbox: 'predictor-consent-checkbox',
-	termsLink: 'predictor-terms-link',
 	submitButton: 'predictor-submit-button',
 	formError: 'predictor-form-error',
 	pendingNotice: 'predictor-pending-notice',
