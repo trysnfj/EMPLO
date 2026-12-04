@@ -31,6 +31,8 @@ export const CATEGORIES = ["age-discrimination", "agency-workers", "blacklisting
 export const COUNTRIES = ["england-and-wales", "scotland"];
 
 export const ARCHIVE_FROM = "2015-01";
+// GOV.UK published its first tribunal decisions in February 2017: the listing back-fill stops here.
+const LISTING_FLOOR = "2017-01-01";
 const SEARCH_FIELDS = ["link", "title", "public_timestamp", "tribunal_decision_categories",
   "tribunal_decision_country", "tribunal_decision_decision_date"].join(",");
 const UA = "EMPLO-CaseLaw/1.0 (Cloudflare Worker)";
@@ -46,6 +48,8 @@ export function config(env) {
     listPageSize: Math.max(10, Math.min(1000, int(env.LIST_PAGE_SIZE, 250))),
     detailsPerRun: Math.max(0, Math.min(500, int(env.DETAILS_PER_RUN, 40))),
     fetchBudget: Math.max(5, int(env.FETCH_BUDGET, 45)),
+    listPagesPerRun: Math.max(1, Math.min(20, int(env.LIST_PAGES_PER_RUN, 1))),
+    analyticsEveryHours: Math.max(1, int(env.ANALYTICS_EVERY_HOURS, 26)),
   };
 }
 
@@ -322,9 +326,9 @@ export async function computeStats(db, cfg, meta) {
 }
 
 /** Is there anything for a tick to do? (Cheap reads; a tick that finds nothing writes nothing.) */
-async function tickIsIdle(db, meta) {
+async function tickIsIdle(db, meta, cfg) {
   const cursorDone = meta.cursor && meta.cursor.done;
-  const archiveDone = meta.archive && meta.archive.done && !(meta.archive.failed || []).length;
+  const archiveDone = cfg.fulltextDays <= 0 || (meta.archive && meta.archive.done && !(meta.archive.failed || []).length);
   const countsFresh = meta.counts && meta.counts.at && Date.now() - Date.parse(meta.counts.at) < 24 * HOUR;
   if (!cursorDone || !archiveDone || !countsFresh) return false;
   const p = await db.prepare("SELECT 1 AS x FROM decisions WHERE detail_state = 0 LIMIT 1").first();
@@ -339,7 +343,7 @@ export async function runSync(env, trigger = "tick") {
   const meta = await getMeta(db);
   const now = Date.now();
   if (meta.lock_until && meta.lock_until > now) return { skipped: "locked" };
-  if (trigger === "tick" && await tickIsIdle(db, meta)) return { skipped: "idle" };
+  if (trigger === "tick" && await tickIsIdle(db, meta, cfg)) return { skipped: "idle" };
   await setMetaStmt(db, "lock_until", now + LOCK_MS).run();
 
   const budget = new Budget(cfg.fetchBudget);
@@ -384,15 +388,18 @@ export async function runSync(env, trigger = "tick") {
       writes += d.writes; run.fetched += d.fetched; run.gone += d.gone; run.failed += d.failed;
     }
 
-    // 4. back-fill the recent full-text index (by publication date, down to the cutoff)
-    if (!cursor.done && budget.left > 2 && budgetLeft() > cfg.listPageSize * 8) {
-      const from = monthStart(cursor.window_end) < cutoff ? cutoff : monthStart(cursor.window_end);
+    // 4. back-fill the full-text index (by publication date, down to the cutoff; with FULLTEXT_DAYS=0,
+    //    every decision GOV.UK has published)
+    const floor = cutoff > LISTING_FLOOR ? cutoff : LISTING_FLOOR;
+    for (let pages = 0; pages < cfg.listPagesPerRun && !cursor.done && budget.left > 2 && budgetLeft() > cfg.listPageSize * 8; pages += 1) {
+      const from = monthStart(cursor.window_end) < floor ? floor : monthStart(cursor.window_end);
       const page = await getJson(searchUrl({ published: [from, cursor.window_end], start: cursor.start, count: cfg.listPageSize }), budget);
       const u = await upsertListing(db, page ? page.results : []);
       writes += u.writes; run.listed += u.listed; run.new += u.new; run.changed += u.changed;
       if (cursor.start + cfg.listPageSize >= (page ? page.total : 0)) {
         const prev = addDays(from, -1);
-        cursor = prev < cutoff ? { window_end: cutoff, start: 0, done: true } : { window_end: prev, start: 0, done: false };
+        cursor = prev < floor ? { window_end: floor, start: 0, done: true } : { window_end: prev, start: 0, done: false };
+        if (cursor.done) run.listing_finished = true;
       } else {
         cursor.start += cfg.listPageSize;
       }
@@ -403,7 +410,9 @@ export async function runSync(env, trigger = "tick") {
       const r = await repairStep(db, budget, archive);
       archive = r.archive; writes += r.writes;
     }
-    if (!archive.done && budget.left > 4 && budgetLeft() > cfg.detailsPerRun * 3) {
+    // (With FULLTEXT_DAYS=0 the listing above covers every decision and each download writes its facts row,
+    // so the separate archive loader is not needed.)
+    if (cfg.fulltextDays > 0 && !archive.done && budget.left > 4 && budgetLeft() > cfg.detailsPerRun * 3) {
       const a = await archiveStep(db, cfg, budget, archive, meta.archive_skip || []);
       if (a.archive.done && !archive.done) run.archive_finished = true;
       archive = a.archive; writes += a.writes; run.archived = a.loaded;
@@ -416,10 +425,11 @@ export async function runSync(env, trigger = "tick") {
       if (p.pruned < 200) save.push(setMetaStmt(db, "pruned_day", day));
     }
 
-    // 7. dashboard aggregates: with the whole archive one recompute reads ~1M rows (the free plan
-    //    allows 5M a day), so only on the daily run and when the archive finishes loading
+    // 7. dashboard aggregates: with the whole archive one recompute reads ~1M rows. The free plan allows
+    //    5M a day, so by default only on the daily run and when loading finishes; Workers Paid includes
+    //    25bn a month, so ANALYTICS_EVERY_HOURS can be a few hours.
     const anAge = now - (meta.analytics_at || 0);
-    if (anAge > HOUR && (trigger === "daily" || run.archive_finished || anAge > 26 * HOUR)) {
+    if (anAge > HOUR && (trigger === "daily" || run.archive_finished || run.listing_finished || anAge > cfg.analyticsEveryHours * HOUR)) {
       const a = await computeAnalytics(db);
       run.analytics_ms = a.ms;
       save.push(setMetaStmt(db, "analytics_at", now));

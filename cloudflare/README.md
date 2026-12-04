@@ -48,8 +48,13 @@ Cloudflare dashboard → Workers & Pages → Create → Import a repository → 
 | `FULLTEXT_DAYS` | `365`: full text for the last year | `0`: everything |
 | `DAILY_WRITE_BUDGET` | `90000` rows/day (the free limit of 100k is per account) | `0`: no cap |
 | `LIST_PAGE_SIZE` | `250` | `1000` |
-| `DETAILS_PER_RUN` | `40` | `100` |
-| `FETCH_BUDGET` | `45` outbound requests per run (limit 50) | `900` |
+| `DETAILS_PER_RUN` | `40` | `300` |
+| `FETCH_BUDGET` | `45` outbound requests per run (limit 50) | `400` |
+| `LIST_PAGES_PER_RUN` | `1` | `3` |
+| `ANALYTICS_EVERY_HOURS` | `26` (5M D1 reads a day) | `3` |
+
+With `FULLTEXT_DAYS=0` every decision GOV.UK has published is listed, downloaded and indexed (about 8 hours
+on Workers Paid), each download also writes its dashboard row, and the separate archive loader is skipped.
 
 ## Local
 

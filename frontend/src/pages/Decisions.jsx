@@ -231,6 +231,8 @@ export default function Decisions() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [stats, setStats] = useState(null);
+  // FULLTEXT_DAYS=0 on the Worker (Workers Paid): every judgment is searchable, not just the last year.
+  const fullAll = stats?.fulltext_days === 0;
   const [catFilter, setCatFilter] = useState("");
   const [showAllCats, setShowAllCats] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -393,7 +395,7 @@ export default function Decisions() {
               <h1 className="mt-1 font-serif text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">Employment Tribunal decisions</h1>
               <p className="mt-3 text-slate-600">
                 {stats ? <><span className="font-semibold tabular-nums text-slate-900" data-testid="total-decisions">{nf.format(stats.total)}</span> first-instance decisions</> : "First-instance decisions"}
-                {" "}from England &amp; Wales and Scotland, published on GOV.UK. Search every decision by party, case number, claim type or date, or search inside the judgments from the last 12 months.
+                {" "}from England &amp; Wales and Scotland, published on GOV.UK. Search every decision by party, case number, claim type or date, or search inside {fullAll ? "every judgment" : "the judgments from the last 12 months"}.
               </p>
             </div>
             <SyncPanel stats={stats} onSynced={onSynced} />
@@ -417,7 +419,7 @@ export default function Decisions() {
           </form>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs font-medium" role="radiogroup" aria-label="What to search" data-testid="search-scope">
-              {[["all", `All decisions${stats?.total ? ` (${nf.format(stats.total)})` : ""}`], ["text", "Inside judgments (last 12 months)"]].map(([k, label]) => (
+              {[["all", `All decisions${stats?.total ? ` (${nf.format(stats.total)})` : ""}`], ["text", fullAll ? "Inside judgments" : "Inside judgments (last 12 months)"]].map(([k, label]) => (
                 <button key={k} role="radio" aria-checked={scope === k} disabled={!!judge && k === "all"} onClick={() => update({ scope: k === "text" ? "text" : "" })} data-testid={`scope-${k}`}
                   className={cn("rounded px-3 py-1.5 transition-colors focus:outline-none focus:ring-2 focus:ring-green-800 disabled:opacity-50", scope === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>
                   {label}
@@ -435,7 +437,7 @@ export default function Decisions() {
             </p>
           ) : (
             <p className="mt-1 text-xs text-slate-500" data-testid="coverage-note">
-              Searching the full text of {stats?.with_text ? nf.format(stats.with_text) : "recent"} judgments from the last 12 months{stats?.pending_details ? ` (${nf.format(stats.pending_details)} more being read)` : ""}.
+              Searching the full text of {stats?.with_text ? nf.format(stats.with_text) : "recent"} judgments{fullAll ? "" : " from the last 12 months"}{stats?.pending_details ? ` (${nf.format(stats.pending_details)} more being read)` : ""}.
             </p>
           )}
         </div>
