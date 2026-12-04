@@ -333,7 +333,13 @@ function Compensation({ data, cat, q }) {
               ))}
             </ol>
           ) : <Empty text="None yet." />}
-          <p className="mt-3 text-[11px] text-slate-500">Very large sums are often equal pay or group claims, or include interest. Check the judgment.</p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-slate-500">Very large sums are often equal pay or group claims, or include interest. Check the judgment.</p>
+            <Link to={`/tribunal-data/awards${cat ? `?category=${cat}` : ""}`} data-noexport="" data-testid="all-awards-link"
+              className="inline-flex items-center gap-1 text-sm font-medium text-green-800 hover:underline">
+              See all {q?.[cat || "all"]?.n ? `${nf.format(q[cat || "all"].n)} ` : ""}awards, largest to smallest <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </Card>
       </div>
     </div>

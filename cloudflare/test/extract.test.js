@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractFacts, OUTCOME, respondentType } from "../src/extract.js";
+import { extractFacts, outcomeAndAward, OUTCOME, respondentType } from "../src/extract.js";
 
 const judgment = (body) => `Case No: 1234567/2025
 EMPLOYMENT TRIBUNALS
@@ -50,4 +50,13 @@ test("a refused interim relief application has no outcome", () => {
 test("respondent types", () => {
   assert.equal(respondentType("Leeds City Council"), 2);
   assert.equal(respondentType("Acme Ltd"), 1);
+});
+
+test("amounts: malformed figures and table row numbers are not read as awards", () => {
+  const typo = outcomeAndAward(["The Judgment of the Employment Tribunal is that the respondent is ordered to pay the claimant the sum of £1,1541 in respect of annual leave accrued but not taken."]);
+  assert.notEqual(typo.award, 1);
+  const table = outcomeAndAward(["The claimant succeeded in claims for age and disability discrimination. The respondent is ordered to pay the following amounts to the claimant: loss £ 1 One week's loss of pay. The amount was agreed by the parties. £245.99"]);
+  assert.notEqual(table.award, 1);
+  const plain = outcomeAndAward(["The claim of unfair dismissal is well founded. The respondent is ordered to pay the claimant £1,250.50 and £ 12,000."]);
+  assert.equal(plain.award, 13251);
 });

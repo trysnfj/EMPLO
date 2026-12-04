@@ -8,7 +8,8 @@ GOV.UK Employment Tribunal decisions, stored in D1 (`emplo-case-law`).
   and adds what D1 knows (outcome, award, judge); `scope=text` searches inside judgments from the last
   `FULLTEXT_DAYS` (D1 full-text index). `company=` filters by respondent (the employer) using `respondents_fts`,
   an index over `decisions.respondent` that triggers keep current. Also `/companies?q=` (name suggestions),
-  `/company?name=` (an employer's outcomes, awards, years and claim types), `/stats`, `/sync`,
+  `/company?name=` (an employer's outcomes, awards, years and claim types), `/awards` (every award, ranked, with
+  filters; `format=csv` downloads it), `/stats`, `/sync`,
   `/digest?date=` (decisions published that day), `/analytics` (the dashboard) and `/{slug}`.
 - `src/sync.js`: two schedules.
   - `37 5 * * *` (05:37 UTC daily): lists the decisions GOV.UK published since the last run, refreshes the dashboard.

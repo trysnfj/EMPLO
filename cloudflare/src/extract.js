@@ -66,8 +66,12 @@ function classify(c) {
   return null;
 }
 
-const MONEY = /£\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/g;
-const money = (s) => [...s.matchAll(MONEY)].map((m) => Number(m[1].replace(/,/g, "")) + (m[2] ? Number(m[2].padEnd(2, "0")) / 100 : 0))
+// A figure ends at a non-digit: "£1,1541" (a typo) is skipped rather than read as £1.
+const MONEY = /£(\s?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?![\d,]*\d)/g;
+const money = (s) => [...s.matchAll(MONEY)]
+  // "£ 1 One week's loss ... 245.99": a row number in an award table, not a sum.
+  .filter((m) => !(m[1] && !m[3] && m[2].length <= 2 && /^\s+[A-Za-z]/.test(s.slice(m.index + m[0].length, m.index + m[0].length + 3))))
+  .map((m) => Number(m[2].replace(/,/g, "")) + (m[3] ? Number(m[3].padEnd(2, "0")) / 100 : 0))
   .filter((v) => v >= 1 && v <= MAX_AWARD);
 
 /** Outcome and total award from the judgment sections. */

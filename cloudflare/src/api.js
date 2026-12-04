@@ -9,6 +9,7 @@ import { analyticsJson } from "./analytics.js";
 import { FACT_SQL, factArgs } from "./facts.js";
 import { setMetaStmt, rowsWritten } from "./db.js";
 import { companyMatch, companySuggestions, companyProfile } from "./company.js";
+import { listAwards } from "./awards.js";
 
 const COUNT_CAP = 5000;
 const SOURCE = "GOV.UK Employment Tribunal decisions. Contains public sector information licensed under the Open Government Licence v3.0.";
@@ -272,6 +273,17 @@ async function getCompany(env, url) {
   return json({ ...profile, source: SOURCE }, 200, { "cache-control": "public, max-age=600" });
 }
 
+async function getAwards(env, url) {
+  const r = await listAwards(env.DB, url, url.origin);
+  if (r.csv) {
+    return new Response(r.csv, { headers: {
+      "content-type": "text/csv; charset=utf-8", "cache-control": "public, max-age=600",
+      "content-disposition": `attachment; filename="tribunal-awards-${new Date().toISOString().slice(0, 10)}.csv"`,
+    } });
+  }
+  return json(r.body, r.status, r.status === 200 ? { "cache-control": "public, max-age=300" } : {});
+}
+
 async function getAnalytics(env) {
   const meta = await getMeta(env.DB);
   const body = await analyticsJson(env.DB, {
@@ -336,6 +348,7 @@ export async function handleApi(request, env, ctx) {
     if (path === "/api/tribunal-decisions/digest" && method === "GET") return await getDigest(env, url);
     if (path === "/api/tribunal-decisions/companies" && method === "GET") return await getCompanies(env, url);
     if (path === "/api/tribunal-decisions/company" && method === "GET") return await getCompany(env, url);
+    if (path === "/api/tribunal-decisions/awards" && method === "GET") return await getAwards(env, url);
     if (path === "/api/tribunal-decisions/sync" && method === "POST") {
       const meta = await getMeta(env.DB);
       if (meta.lock_until && meta.lock_until > Date.now()) return json({ detail: "A sync is already running." }, 409);
