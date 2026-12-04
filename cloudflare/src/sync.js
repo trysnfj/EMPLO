@@ -36,7 +36,7 @@ const LISTING_FLOOR = "2017-01-01";
 const SEARCH_FIELDS = ["link", "title", "public_timestamp", "tribunal_decision_categories",
   "tribunal_decision_country", "tribunal_decision_decision_date"].join(",");
 const UA = "EMPLO-CaseLaw/1.0 (Cloudflare Worker)";
-const LOCK_MS = 90_000;
+const LOCK_MS = 300_000; // longer than any run; released as soon as a run ends
 const MAX_BODY_CHARS = 400_000;
 const HOUR = 3_600_000;
 

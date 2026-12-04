@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, LineChart, Line,
   ScatterChart, Scatter, ReferenceLine, Cell, ZAxis,
 } from "recharts";
-import { AlertTriangle, Table2, BarChart3, Sparkles, ArrowUpRight, Info } from "lucide-react";
+import { AlertTriangle, Table2, BarChart3, Sparkles, ArrowUpRight, Info, Download, Loader2, ChevronDown } from "lucide-react";
 import { api } from "@/lib/api";
 import { Nav } from "@/components/Nav";
 import { cn } from "@/lib/utils";
@@ -13,6 +13,7 @@ import {
   OUTCOME_KEYS, OUTCOME_COLORS, OUTCOME_LABELS, RESPONDENT_TYPES, gbp, pct, outcomesByYear, outcomesByYearAll,
   claimsByYear, quantileMap, awardStats, trainModel, predict, featureLabel,
 } from "@/lib/insights";
+import { explainModel, describeScenario } from "@/lib/modelExplainer";
 
 // dataviz tokens (reference palette): hairline grid, recessive axis, secondary ink
 const GRID = "#e7e7e7";
@@ -23,6 +24,14 @@ const ORANGE = "#f47230";
 const SEQ = ["#eef5fe", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
 const tick = { fill: INK2, fontSize: 12 };
 const thisYear = new Date().getUTCFullYear();
+
+const CAVEATS = [
+  "GOV.UK publishes tribunal judgments, not settlements: most claims settle through Acas and never appear here.",
+  "Outcomes, awards and representation are read from each judgment's text by rules, not by a person. Most are right; some are not, especially in long or unusual judgments. Open a decision to check.",
+  "An award is the total the tribunal ordered the respondent to pay. It is not what was actually paid, and may include interest or several claimants.",
+  "Claim types are GOV.UK's labels. A decision often has several, so totals by claim type add up to more than the number of decisions.",
+  "The forecast is a logistic regression on these labels. It knows nothing about the facts or evidence of a case and is not legal advice.",
+];
 
 function useAnalytics() {
   const [state, setState] = useState({ data: null, error: null });
@@ -51,7 +60,7 @@ function Card({ title, subtitle, table, children, testid, className }) {
           {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
         </div>
         {table && (
-          <button onClick={() => setShowTable((v) => !v)} aria-pressed={showTable}
+          <button onClick={() => setShowTable((v) => !v)} aria-pressed={showTable} data-noexport=""
             className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-green-800">
             {showTable ? <><BarChart3 className="h-3.5 w-3.5" /> Chart</> : <><Table2 className="h-3.5 w-3.5" /> Table</>}
           </button>
@@ -334,18 +343,15 @@ function Compensation({ data, cat, q }) {
 const Empty = ({ text }) => <div className="flex h-full items-center justify-center text-sm text-slate-400">{text}</div>;
 
 // ---------- forecast ----------
-function Forecast({ data, cat }) {
-  const [model, setModel] = useState(null);
+function Forecast({ model, cat, scenarioRef }) {
   const [form, setForm] = useState({ cats: cat ? [cat] : ["unfair-dismissal"], country: "england-and-wales", crep: "1", rrep: "1", rtype: "1" });
   useEffect(() => { if (cat) setForm((f) => ({ ...f, cats: [cat] })); }, [cat]);
-  useEffect(() => {
-    // fit after first paint
-    const t = setTimeout(() => setModel(trainModel(data.ml, data.award_edges)), 30);
-    return () => clearTimeout(t);
-  }, [data]);
 
   const x = { cats: form.cats, country: form.country, crep: form.crep === "" ? null : Number(form.crep), rrep: form.rrep === "" ? null : Number(form.rrep), rtype: Number(form.rtype), year: thisYear };
-  const out = model && model.ready ? predict(model, x) : null;
+  const out = model && model.ready && form.cats.length ? predict(model, x) : null;
+  const scenario = out ? { x, out, description: describeScenario(x, categoryLabel) } : null;
+  if (scenarioRef) scenarioRef.current = scenario; // read by the report download
+  const explainer = useMemo(() => explainModel(model, categoryLabel, scenario), [model, scenario?.description]); // eslint-disable-line react-hooks/exhaustive-deps
   const catOptions = (model?.space?.cats || []);
   const toggle = (c) => setForm((f) => ({ ...f, cats: f.cats.includes(c) ? f.cats.filter((z) => z !== c) : [...f.cats, c].slice(-5) }));
   const odds = model?.ready ? [...model.odds].filter((o) => o.name !== "year").sort((a, b) => b.beta - a.beta) : [];
@@ -427,7 +433,7 @@ function Forecast({ data, cat }) {
               <BarChart data={shownOdds.map((o) => ({ ...o, label: featureLabel(o.name, categoryLabel) }))} layout="vertical" margin={{ top: 0, right: 16, bottom: 0, left: 0 }} barCategoryGap="20%">
                 <CartesianGrid horizontal={false} stroke={GRID} />
                 <XAxis type="number" tick={tick} tickLine={false} axisLine={{ stroke: AXIS }} tickFormatter={(v) => `×${Math.exp(v).toFixed(1)}`} />
-                <YAxis type="category" dataKey="label" width={190} tick={{ ...tick, fontSize: 11 }} tickLine={false} axisLine={false} />
+                <YAxis type="category" dataKey="label" width={225} tick={{ ...tick, fontSize: 11 }} tickLine={false} axisLine={false} />
                 <ReferenceLine x={0} stroke={AXIS} />
                 <Tooltip cursor={{ fill: "rgba(0,0,0,0.04)" }} content={({ active, payload }) => (active && payload?.length ? (
                   <TipBox title={payload[0].payload.label} rows={[{ label: "odds ratio", value: `×${payload[0].payload.or.toFixed(2)}` }]} />) : null)} />
@@ -467,7 +473,34 @@ function Forecast({ data, cat }) {
           ) : <Empty text="Waiting for more data." />}
         </Card>
       </div>
+
+      <ModelExplainer sections={explainer} />
     </div>
+  );
+}
+
+function ModelExplainer({ sections }) {
+  if (!sections.length) return null;
+  return (
+    <details className="group rounded-lg border border-slate-200 bg-white" data-testid="model-explainer">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-5 [&::-webkit-details-marker]:hidden">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900">How the forecast works</h3>
+          <p className="mt-0.5 text-xs text-slate-500">The logistic regression explained step by step, with the figures of the model as it stands today.</p>
+        </div>
+        <ChevronDown className="h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="gap-10 border-t border-slate-100 p-5 text-sm leading-relaxed text-slate-700 lg:columns-2">
+        {sections.map((sec) => (
+          <section key={sec.title} className="mb-6 break-inside-avoid">
+            <h4 className="mb-1.5 font-semibold text-slate-900">{sec.title}</h4>
+            {(sec.paras || []).map((p, i) => (typeof p === "string" ? <p key={i} className="mb-2">{p}</p>
+              : <pre key={i} className="mb-2 overflow-x-auto whitespace-pre-wrap rounded-md bg-stone-100 px-3 py-2 font-mono text-[12px] text-slate-800">{p.formula}</pre>))}
+            {sec.bullets && <ul className="list-disc space-y-1 pl-5">{sec.bullets.map((b, i) => <li key={i}>{b}</li>)}</ul>}
+          </section>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -508,13 +541,98 @@ export default function Insights() {
   const loaded = s.total || 0;
   const govuk = data?.govuk_total || 0;
 
+  // The forecast model, trained in the browser after first paint (used by the forecast and the report).
+  const [model, setModel] = useState(null);
+  useEffect(() => {
+    if (!data) return undefined;
+    const t = setTimeout(() => setModel(trainModel(data.ml, data.award_edges)), 30);
+    return () => clearTimeout(t);
+  }, [data]);
+  const scenarioRef = useRef(null);
+  const [report, setReport] = useState(null); // null | { progress } | { error }
+
+  async function downloadReport() {
+    setReport({ progress: 0 });
+    try {
+      const node = (id) => document.querySelector(`[data-testid="${id}"]`);
+      const label = cat ? categoryLabel(cat) : "All claim types";
+      const success = (s.won || 0) + (s.partly_won || 0);
+      const qs = q[cat || "all"];
+      // key points, worked out from the same figures as the charts
+      const topCats = catTotals.slice(0, 5).map(([c, n]) => `${categoryLabel(c)} (${nf.format(n)})`).join(", ");
+      const vol = {};
+      for (const [y, country, , n] of data.year || []) { vol[y] = (vol[y] || 0) + n; vol[country] = (vol[country] || 0) + n; }
+      const busiest = years.filter((y) => y < String(thisYear)).sort((a, b) => (vol[b] || 0) - (vol[a] || 0))[0];
+      const scot = (vol.scotland || 0) / Math.max(1, (vol.scotland || 0) + (vol["england-and-wales"] || 0));
+      const outTotals = OUTCOME_KEYS.reduce((o, k) => ({ ...o, [k]: outRows.reduce((t, r) => t + (r[k] || 0), 0) }), {});
+      const classified = OUTCOME_KEYS.reduce((t, k) => t + outTotals[k], 0);
+      const outcomePoint = classified ? OUTCOME_KEYS.map((k) => `${OUTCOME_LABELS[k].toLowerCase()} ${pct(outTotals[k] / classified)}`).join(", ") : null;
+      const forecastSections = explainModel(model, categoryLabel, scenarioRef.current);
+      const ev = model?.evaluation;
+      await (await import("@/lib/dashboardPdf")).buildDashboardPdf({
+        title: "Employment Tribunal data report",
+        subtitle: "Claims, outcomes and compensation in Employment Tribunal decisions published on GOV.UK, with a forecasting model trained on past outcomes.",
+        filterLabel: label,
+        computedAt: data.computed_at,
+        coverage: `Covers ${nf.format(loaded)} decisions analysed${govuk ? ` of ${nf.format(govuk)} published on GOV.UK` : ""}${s.first_date ? `, decided ${formatDate(s.first_date, { month: "short", year: "numeric" })} to ${formatDate(s.last_date, { month: "short", year: "numeric" })}` : ""}.${govuk && loaded < govuk * 0.97 ? " The archive is still loading, so earlier years are incomplete." : ""}`,
+        kpis: [
+          { label: "Decisions on GOV.UK", value: nf.format(govuk || loaded), sub: "England & Wales and Scotland" },
+          { label: "Analysed", value: nf.format(loaded), sub: `${nf.format(s.unknown || 0)} with no clear result` },
+          { label: "Claimant success at hearing", value: pct(success / Math.max(1, success + (s.lost || 0))), sub: "won or partly won, of claims decided" },
+          { label: "Median award", value: gbp(q.all?.p50), sub: `${nf.format(q.all?.n || 0)} awards found` },
+          { label: "Total awarded", value: gbp(s.awards_total, true), sub: "sum of awards found" },
+          { label: "Forecast model", value: ev?.auc != null ? `AUC ${ev.auc.toFixed(2)}` : model?.ready ? "trained" : "not ready", sub: ev ? `tested on ${nf.format(ev.testN)} unseen decisions` : "logistic regression" },
+        ],
+        sections: [
+          { heading: "Claims by type and year", charts: [
+            { node: node("chart-claims-heatmap"), title: "Claims brought per year, by type", points: [`Most common claim types: ${topCats}.`, "A decision can include several claim types, so these counts add up to more than the number of decisions."] },
+            { node: node("chart-volume"), title: "Decisions per year", points: [busiest ? `Busiest complete year among those analysed: ${busiest} (${nf.format(vol[busiest] || 0)} decisions).` : null, `Scotland accounts for ${pct(scot)} of the decisions analysed.`].filter(Boolean) },
+          ] },
+          { heading: `How claims ended${cat ? `: ${label}` : ""}`, charts: [
+            { node: node("chart-outcomes"), title: "How claims ended, by year", points: [outcomePoint && `Of ${nf.format(classified)} classified decisions: ${outcomePoint}.`, decided ? `Where the tribunal decided the claim, the claimant succeeded at least in part in ${pct((scoped.won + scoped.partly) / decided)}.` : null].filter(Boolean) },
+          ] },
+          { heading: `Compensation${cat ? `: ${label}` : ""}`, charts: [
+            { node: node("chart-award-hist"), title: "Size of awards", points: qs ? [`${nf.format(qs.n)} awards: median ${gbp(qs.p50)}; half fall between ${gbp(qs.p25)} and ${gbp(qs.p75)}; one in ten is above ${gbp(qs.p90)}. Mean ${gbp(qs.mean)}, pulled up by a few very large awards.`] : [] },
+            { node: node("chart-award-year"), title: "Median award by year", points: [] },
+            { node: node("chart-award-cat"), title: "Median award by claim type", points: [] },
+            { node: node("table-top-awards"), title: "Largest awards", points: [] },
+          ] },
+        ],
+        model: forecastSections,
+        modelCharts: model?.ready ? [
+          { node: node("forecast-result"), title: "Forecast for the example claim", points: scenarioRef.current ? [`Example claim: ${scenarioRef.current.description}.`] : [] },
+          { node: node("chart-odds"), title: "What the model learned", points: ["Bars show each input's weight on the odds scale: right of the line raises the chance of success, left lowers it."] },
+          { node: node("chart-calibration"), title: "How well it forecasts", points: [] },
+        ] : [],
+        caveats: CAVEATS,
+        onProgress: (p) => setReport({ progress: p }),
+      });
+      setReport(null);
+    } catch (e) {
+      console.error(e);
+      setReport({ error: "The report could not be created. Please try again." });
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       <Nav />
       <div className="border-b border-slate-200 bg-stone-50">
         <div className="mx-auto max-w-7xl px-6 pb-8 pt-10">
           <div className="text-xs font-medium uppercase tracking-[0.2em] text-slate-500">Case law · Data</div>
-          <h1 className="mt-1 font-serif text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">Employment Tribunal data</h1>
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <h1 className="mt-1 font-serif text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">Employment Tribunal data</h1>
+            {data && (
+              <div className="flex flex-col items-end gap-1">
+                <button onClick={downloadReport} disabled={!!report && !report.error} data-testid="download-report"
+                  className="inline-flex h-10 items-center gap-2 rounded-md bg-green-800 px-4 text-sm font-medium text-white hover:bg-green-900 focus:outline-none focus:ring-2 focus:ring-green-800/40 disabled:opacity-70">
+                  {report && !report.error ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  {report && !report.error ? `Preparing report… ${Math.round((report.progress || 0) * 100)}%` : "Download report (PDF)"}
+                </button>
+                <span className="text-[11px] text-slate-500">{report?.error || `Charts, key figures and how the forecast works${cat ? ` · ${categoryLabel(cat)}` : ""}`}</span>
+              </div>
+            )}
+          </div>
           <p className="mt-3 max-w-3xl text-slate-600">
             What GOV.UK's published first-instance decisions show about the claims people bring, how they end and what tribunals award, with a forecasting model trained on past outcomes.
           </p>
@@ -575,17 +693,13 @@ export default function Insights() {
                 <Sparkles className="h-5 w-5 text-green-800" />
                 <h2 className="font-serif text-2xl font-semibold text-slate-900">Forecast an outcome</h2>
               </div>
-              <Forecast data={data} cat={cat} />
+              <Forecast model={model} cat={cat} scenarioRef={scenarioRef} />
             </section>
 
             <section className="rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900" data-testid="caveats">
               <div className="flex items-center gap-2 font-semibold"><AlertTriangle className="h-4 w-4" /> How to read these figures</div>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px] leading-relaxed">
-                <li>GOV.UK publishes tribunal judgments, not settlements: most claims settle through Acas and never appear here.</li>
-                <li>Outcomes, awards and representation are read from each judgment's text by rules, not by a person. Most are right; some are not, especially in long or unusual judgments. Open a decision to check.</li>
-                <li>An award is the total the tribunal ordered the respondent to pay. It is not what was actually paid, and may include interest or several claimants.</li>
-                <li>Claim types are GOV.UK's labels. A decision often has several, so totals by claim type add up to more than the number of decisions.</li>
-                <li>The forecast is a logistic regression on these labels. It knows nothing about the facts or evidence of a case and is not legal advice.</li>
+                {CAVEATS.map((c) => <li key={c}>{c}</li>)}
               </ul>
               <p className="mt-3 flex items-center gap-1.5 text-xs"><Info className="h-3.5 w-3.5" /> Data updated {data.computed_at ? formatDate(data.computed_at.slice(0, 10)) : "daily"} · Contains public sector information licensed under the Open Government Licence v3.0. <Link to="/decisions" className="inline-flex items-center gap-0.5 underline">Search the decisions <ArrowUpRight className="h-3 w-3" /></Link></p>
             </section>

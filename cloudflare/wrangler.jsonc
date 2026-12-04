@@ -21,19 +21,24 @@
     { "binding": "DB", "database_name": "emplo-case-law", "database_id": "6a849f4e-e24d-4ed7-9917-9e9464e6788f" }
   ],
 
-  // 05:37 UTC daily: the day's new decisions. Every minute: background loading in small slices
-  // (the free plan allows 50 outbound requests per run); it exits without writing once loading is done.
+  // 05:37 UTC daily: the day's new decisions. Every minute: background loading in slices; it exits without
+  // writing once loading is done.
   "triggers": { "crons": ["37 5 * * *", "* * * * *"] },
 
-  // Workers Free defaults. On Workers Paid: DAILY_WRITE_BUDGET "0" (no cap), DETAILS_PER_RUN "400",
-  // FETCH_BUDGET "900" (the archive then loads in a few hours instead of days).
+  // Workers Paid. Every judgment GOV.UK has published is downloaded and indexed (FULLTEXT_DAYS "0") with no
+  // daily write cap. On Workers Free use instead: FULLTEXT_DAYS "365", DAILY_WRITE_BUDGET "90000",
+  // LIST_PAGE_SIZE "250", LIST_PAGES_PER_RUN "1", DETAILS_PER_RUN "40", FETCH_BUDGET "45",
+  // ANALYTICS_EVERY_HOURS "26", and remove "limits" (the free plan allows 50 outbound requests and 10ms of CPU).
   "vars": {
-    "FULLTEXT_DAYS": "365",
-    "DAILY_WRITE_BUDGET": "90000",
-    "LIST_PAGE_SIZE": "250",
-    "DETAILS_PER_RUN": "40",
-    "FETCH_BUDGET": "45"
+    "FULLTEXT_DAYS": "0",
+    "DAILY_WRITE_BUDGET": "0",
+    "LIST_PAGE_SIZE": "1000",
+    "LIST_PAGES_PER_RUN": "2",
+    "DETAILS_PER_RUN": "300",
+    "FETCH_BUDGET": "400",
+    "ANALYTICS_EVERY_HOURS": "3"
   },
+  "limits": { "cpu_ms": 60000 },
 
   "observability": { "enabled": true }
 }
