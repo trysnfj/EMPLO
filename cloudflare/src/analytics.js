@@ -1,3 +1,4 @@
+import { withRetry } from "./db.js";
 // Dashboard aggregates over the `facts` table (the whole GOV.UK archive).
 //
 // Everything is computed inside D1 with SQL and written straight into `meta` as JSON text
@@ -76,7 +77,7 @@ export function analyticsSql() {
 
 export async function computeAnalytics(db) {
   const started = Date.now();
-  await db.batch(analyticsSql().map((s) => db.prepare(s)));
+  await withRetry(() => db.batch(analyticsSql().map((s) => db.prepare(s))));
   return { ms: Date.now() - started };
 }
 

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE INDEX IF NOT EXISTS decisions_date ON decisions(decision_date DESC);
 CREATE INDEX IF NOT EXISTS decisions_pending ON decisions(public_timestamp DESC) WHERE detail_state = 0;
 CREATE INDEX IF NOT EXISTS decisions_published ON decisions(public_timestamp);
+CREATE INDEX IF NOT EXISTS decisions_with_text ON decisions(has_text) WHERE has_text = 1;  -- cheap stats count
 
 CREATE TABLE IF NOT EXISTS decision_categories (
   category      TEXT NOT NULL,

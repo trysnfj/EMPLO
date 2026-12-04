@@ -54,3 +54,21 @@ export function setMetaStmt(db, key, value) {
 
 /** Sum rows written across D1 results (for the daily write budget). */
 export const rowsWritten = (results) => (results || []).reduce((n, r) => n + ((r && r.meta && r.meta.rows_written) || 0), 0);
+
+const OVERLOADED = /overloaded|Too many resources|SQLITE_BUSY|reset because its code was updated/i;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Run a D1 call, waiting and trying again when D1 says it is overloaded ("Too many resources consumed within a
+ * 10 second window"): heavy batches can hit that limit, and a short pause is enough for it to pass.
+ */
+export async function withRetry(fn, tries = 4) {
+  for (let i = 1; ; i += 1) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= tries || !OVERLOADED.test(String(e && e.message ? e.message : e))) throw e;
+      await sleep(2500 * i);
+    }
+  }
+}

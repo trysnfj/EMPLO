@@ -11,7 +11,7 @@
 // Search does not wait for any of this: /api/tribunal-decisions queries GOV.UK's own index, which
 // always has every published decision.
 
-import { ensureSchema, getMeta, setMetaStmt, rowsWritten } from "./db.js";
+import { ensureSchema, getMeta, setMetaStmt, rowsWritten, withRetry } from "./db.js";
 import { BASE_URL, PATH_PREFIX, slugId, slugFromLink, parseTitle, parseJudge, makeExcerpt, cleanText } from "./parse.js";
 import { FACT_SQL, factRow, factArgs } from "./facts.js";
 import { computeAnalytics } from "./analytics.js";
@@ -38,6 +38,7 @@ const SEARCH_FIELDS = ["link", "title", "public_timestamp", "tribunal_decision_c
 const UA = "EMPLO-CaseLaw/1.0 (Cloudflare Worker)";
 const LOCK_MS = 300_000; // longer than any run; released as soon as a run ends
 const MAX_BODY_CHARS = 400_000;
+const DETAIL_CHUNK = 160; // statements per write batch: 40 decisions
 const HOUR = 3_600_000;
 
 const int = (v, d) => (v === undefined || v === null || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
@@ -206,7 +207,11 @@ export async function detailStep(db, cfg, budget) {
     stmts.push(factStmt(db, fact));
     stats.fetched += 1;
   }
-  if (stmts.length) stats.writes = rowsWritten(await db.batch(stmts));
+  // Written in chunks (4 statements per decision), so no single transaction is heavy enough to overload D1.
+  for (let i = 0; i < stmts.length; i += DETAIL_CHUNK) {
+    const chunk = stmts.slice(i, i + DETAIL_CHUNK);
+    stats.writes += rowsWritten(await withRetry(() => db.batch(chunk)));
+  }
   return stats;
 }
 
@@ -311,7 +316,13 @@ async function countsStep(budget, counts, maxRequests) {
 
 export async function computeStats(db, cfg, meta) {
   const counts = (meta.counts && meta.counts.items) || {};
-  const r = (await db.prepare("SELECT count(*) AS n, sum(has_text) AS t, sum(detail_state = 0) AS p FROM decisions").first()) || {};
+  // Three index-only counts (a single pass with sum(...) would read every row of the table).
+  const [a, b, c] = await withRetry(() => db.batch([
+    db.prepare("SELECT count(*) AS n FROM decisions INDEXED BY decisions_published"),
+    db.prepare("SELECT count(*) AS n FROM decisions INDEXED BY decisions_with_text WHERE has_text = 1"),
+    db.prepare("SELECT count(*) AS n FROM decisions INDEXED BY decisions_pending WHERE detail_state = 0"),
+  ]));
+  const r = { n: a.results[0].n, t: b.results[0].n, p: c.results[0].n };
   const by_country = {};
   for (const c of COUNTRIES) if (counts[`country:${c}`] != null) by_country[c] = counts[`country:${c}`];
   const by_category = CATEGORIES.filter((c) => counts[`category:${c}`] > 0)
@@ -462,6 +473,12 @@ export async function runSync(env, trigger = "tick") {
     setMetaStmt(db, "lock_until", 0),
   );
   if (daily) save.push(setMetaStmt(db, "last_daily", run));
-  await db.batch(save);
+  try {
+    await withRetry(() => db.batch(save));
+  } catch (e) {
+    // Never leave the lock held: the next tick would skip for LOCK_MS.
+    await withRetry(() => setMetaStmt(db, "lock_until", 0).run()).catch(() => {});
+    throw e;
+  }
   return { ...run, error };
 }
