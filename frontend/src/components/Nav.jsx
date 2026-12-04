@@ -1,11 +1,12 @@
 import { Link, useLocation } from "react-router-dom";
-import { Scale, LayoutDashboard, BarChart3, FileText } from "lucide-react";
+import { Scale, LayoutDashboard, BarChart3, FileText, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const items = [
   { to: "/app", label: "Matters", icon: LayoutDashboard, id: "nav-matters" },
   { to: "/forms", label: "Tribunal forms", icon: FileText, id: "nav-forms" },
   { to: "/analytics", label: "Insights", icon: BarChart3, id: "nav-analytics" },
+  { to: "/predictor", label: "Outcome predictor", icon: TrendingUp, id: "nav-predictor" },
 ];
 
 export const Nav = () => {
