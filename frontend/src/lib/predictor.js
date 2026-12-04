@@ -46,6 +46,7 @@ export const HEAD_LABELS = {
   red: "Redundancy payment",
   prot: "Protective award",
   notice: "Notice pay / wrongful dismissal",
+  contract: "Breach of contract damages",
   hol: "Holiday pay",
   wages: "Unpaid wages / deductions",
   particulars: "Written particulars / payslips",
