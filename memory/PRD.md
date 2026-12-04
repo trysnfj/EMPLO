@@ -37,3 +37,16 @@ Guided adaptive intake, chronology, issue identification + signposting, ET1 clai
 
 ## Next tasks
 - Await user feedback; consider PDF export of the approved matter summary + ET1 draft.
+
+## Employment Tribunal decisions dataset (2026-12-04)
+Source: GOV.UK finder `/employment-tribunal-decisions` (~136k decisions, England & Wales + Scotland, 2017+). OGL v3.0.
+- `backend/tribunal_ingest.py`: resumable two-phase ingester into Mongo `tribunal_decisions` (state in `tribunal_ingest_state`).
+  1. List: Search API `/api/search.json?filter_format=employment_tribunal_decision`, month windows on `public_timestamp`, 1000/page (API max), `order=public_timestamp`.
+  2. Detail: Content API `/api/content/employment-tribunal-decisions/<slug>`. Full decision text comes from `details.metadata.hidden_indexable_content` (no PDF download needed); PDF links kept in `attachments`.
+  - Derived fields: claimant, respondent, case_numbers (from title), judge (from text).
+  - Incremental by default (re-lists from last seen timestamp minus 3 days; re-fetches republished items). 404/410 → `detail_status: gone`; errors → `detail_status: error`, retried next run.
+  - Throttled: 8 concurrent, 10 req/s, exponential backoff on 429/5xx.
+- CLI (from backend/): `python tribunal_ingest.py sync [--full] [--since YYYY-MM-DD] [--limit N] [--no-details]`, `stats`, `export --out file.jsonl`. A full first sync is ~137k requests ≈ 4 h at 10 req/s.
+- API: `GET /api/tribunal-decisions?q=&category=a,b&country=&judge=&decided_from=&decided_to=&page=&page_size=` (q = full-text via Mongo text index, or an exact case number like `6006599/2025`), `GET /api/tribunal-decisions/{slug}`, `GET /api/tribunal-decisions/stats`, `POST /api/tribunal-decisions/sync?full=&since=&limit=` (background), `GET /api/tribunal-decisions/sync` (progress).
+- Tests: `backend/tests/test_tribunal_ingest.py` (offline; needs `mongomock-motor`).
+- Frontend (Case law): `/decisions` search page (full-text + case-number search, filters for jurisdiction, decision date, judge and claim type with counts, URL-synced state, pagination, GOV.UK sync panel with progress) and `/decisions/:slug` reader (parties header, metadata bento, find-in-decision with match navigation, auto contents, claim-type links, original PDF + GOV.UK links, copy citation, PDF-extraction caution). Text formatting heuristics in `frontend/src/lib/tribunal.js` (`formatDecision`). Nav item "Case law".

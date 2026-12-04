@@ -1,0 +1,187 @@
+// Heuristic extraction of structured facts from Employment Tribunal judgment text.
+//
+// GOV.UK publishes the text but not the result, so outcome, award and representation are read
+// from the "JUDGMENT" section with rules calibrated on a random sample of decisions. They are
+// labels for aggregate analysis, not a substitute for reading the decision.
+
+export const OUTCOMES = ["unknown", "won", "partly won", "lost", "struck out", "withdrawn or settled"];
+export const OUTCOME = { unknown: 0, won: 1, partial: 2, lost: 3, struck: 4, withdrawn: 5 };
+export const RESPONDENT_TYPES = ["Other", "Company", "Public sector", "NHS & health", "Education", "Individual"];
+
+const MAX_AWARD = 5_000_000;
+const flat = (s) => s.replace(/\s+/g, " ").trim();
+
+// Lines that open a dispositive section: "JUDGMENT", "RESERVED JUDGMENT", "JUDGMENT ON REMEDY",
+// "JUDGMENT OF THE EMPLOYMENT TRIBUNAL", "The judgment of the Tribunal is that:".
+const HEADING = /^[ \t]*(?:(?:[A-Z0-9]+ ){0,3}JUDGMENT(?: [A-Z ]{0,40})?(?:[ \t]+\d{1,3})?|(?:It is the |The )(?:unanimous |majority )?(?:reserved )?[Jj]udge?ment of the (?:Employment )?[Tt]ribunal (?:is|that)\b.*)[ \t]*$/gm;
+const SECTION_END = /\n[ \t]*(?:REASONS|Reasons\b|WRITTEN REASONS|Notes?\b|NOTE\b|(?:Regional )?Employment Judge\b[^\n]{0,40}(?:\n|$)|Signed\b|Date(?:d)?\b|JUDGMENT SENT|Judgment sent|Sent to the parties|Approved by|Recoupment\b|NOTICE\b|GUIDANCE NOTE|AND ENTERED|\d{1,2}(?:st|nd|rd|th)? [A-Z][a-z]+ \d{4}[ \t]*\n|\d{1,2}\/\d{1,2}\/\d{2,4}[ \t]*\n)/;
+// "JUDGMENT having been sent to the parties ... the following reasons are provided" opens reasons, not a judgment.
+const REASONS_ONLY = /^\s*JUDGMENT\s+having\s+been\s+sent/i;
+
+/** The dispositive parts of the text (each JUDGMENT heading up to REASONS / the judge's signature). */
+export function judgmentSections(text) {
+  if (!text) return [];
+  const out = [];
+  for (const m of text.matchAll(HEADING)) {
+    if (REASONS_ONLY.test(text.slice(m.index, m.index + 60))) continue;
+    const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 6000);
+    const lead = /judge?ment of the/i.test(m[0]) ? m[0].replace(/^[\s\S]*?Tribunal (?:is|that)(?: that| as follows)?:?-?/i, "") : "";
+    const end = SECTION_END.exec(rest);
+    const body = flat(lead + " " + (end ? rest.slice(0, end.index) : rest.slice(0, 2500)));
+    if (body.length > 15) out.push(body);
+  }
+  // Short orders with no heading (e.g. a one-paragraph withdrawal) are all judgment.
+  if (!out.length && text.length < 1500) out.push(flat(text));
+  return out;
+}
+
+// Split a section into clauses: numbered items, sentences and semicolon lists.
+function clauses(section) {
+  return section
+    .split(/(?<=[.;])(?<!\b(?:s|ss|reg|para|art|no|r|sch|Ltd|Mr|Mrs|Ms|Dr)\.)\s+(?=[(\dA-Z•])|\s(?=\(?\d{1,2}(?:\.\d+)*[.)]\s)|\s•\s/)
+    .map((c) => c.trim())
+    .filter((c) => c.length > 3);
+}
+
+const RE = {
+  withdrawn: /withdraw|withdrew|\bsettle(?:d|ment)\b|\bcot3\b|dismissed on withdrawal/i,
+  strikeApp: /application[^.]{0,80}(?:strike|struck)|(?:strike|struck)[^.]{0,40}(?:refused|is not granted|rejected)|not (?:be )?struck[- ]out/i,
+  struck: /struck[- ]out|strike[- ]out|strikes[- ]out/i,
+  notWin: /\bnot (?:well[- ]?founded|unfairly dismissed|wrongfully dismissed|entitled)|(?:was|were|is|are) not (?:an? )?(?:employee|worker|disabled)|did not (?:directly |indirectly )?(?:discriminate|harass|victimise|subject)|no (?:monetary )?award|\bfails?\b|\bfail\b|does not succeed|do not succeed|unsuccessful|time[- ]barred|out of time|no jurisdiction|without jurisdiction|lacks? jurisdiction|want of jurisdiction|\b(?<!un)fairly dismissed\b|(?:is|are|be|stands?) dismissed|dismisses/i,
+  win: /well[- ]?founded|\bsucceeds?\b|\bsucceed\b|\bsuccessful\b|\bupheld\b|ordered to pay|(?:shall|must|will|is to|are to|to) pay (?:to )?the claimant|pay to the claimant|(?:shall|must|will|is to|are to) pay (?:compensation|damages|the (?:agreed )?sum|a (?:total )?sum|an award)[^.]{0,40} to the claimant|(?:was|were) (?:the )?victims? of (?:unlawful |direct |indirect )?(?:discrimination|harassment|victimisation)|awards? (?:to )?the claimant|is awarded|(?:was|were) (?:automatically )?unfairly dismissed|(?:was|were) wrongfully dismissed|unlawfully (?:discriminated|deducted|made)|made (?:an )?unauthori[sz]ed deductions?|(?:is|are) entitled to (?:a |an )?(?:payment|compensation|redundancy|declaration|award|protective award)|protective award|declaration that/i,
+  claimantPays: /claimant (?:shall|must|is ordered to|is to|will) pay|pay (?:to )?the respondent|deposit/i,
+};
+
+function classify(c) {
+  if (RE.withdrawn.test(c) && !/unless|should not/i.test(c)) return "withdrawn";
+  if (RE.strikeApp.test(c)) return null;
+  if (RE.claimantPays.test(c)) return null;
+  if (RE.struck.test(c) && !/\bresponse\b/i.test(c)) return "struck";
+  const notWin = RE.notWin.test(c);
+  const win = RE.win.test(c.replace(/not (?:well[- ]?founded|unfairly dismissed|wrongfully dismissed|entitled)/gi, ""));
+  if (win && !notWin) return "win";
+  if (RE.struck.test(c)) return "struck";
+  if (notWin && !win) return "lost";
+  if (win && notWin) return /\b(?:but|save that|except|otherwise)\b/i.test(c) ? "mixed" : "lost";
+  return null;
+}
+
+const MONEY = /£\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/g;
+const money = (s) => [...s.matchAll(MONEY)].map((m) => Number(m[1].replace(/,/g, "")) + (m[2] ? Number(m[2].padEnd(2, "0")) / 100 : 0))
+  .filter((v) => v >= 1 && v <= MAX_AWARD);
+
+/** Outcome and total award from the judgment sections. */
+export function outcomeAndAward(sections, debug) {
+  const n = { win: 0, lost: 0, struck: 0, withdrawn: 0, mixed: 0 };
+  const payAmounts = new Set();
+  const totals = [];
+  for (const s of sections) {
+    for (const c of clauses(s)) {
+      const k = classify(c);
+      if (debug) debug.push([k, c.slice(0, 120)]);
+      if (k) n[k] += 1;
+      if (RE.claimantPays.test(c) || /deposit|costs? of|towards (?:the )?(?:claimant's )?costs/i.test(c)) continue;
+      const amounts = money(c.replace(/\([^)]*\)/g, " "));
+      if (!amounts.length) continue;
+      if (/\btotal\b|in total|totalling|aggregate|monetary award/i.test(c)) totals.push(Math.max(...amounts));
+      else if (k === "win" && /\bpay\b|award|compensation|sum of/i.test(c)) amounts.forEach((a) => payAmounts.add(a));
+    }
+  }
+  let outcome = OUTCOME.unknown;
+  if (n.win && (n.lost || n.struck || n.mixed)) outcome = OUTCOME.partial;
+  else if (n.mixed) outcome = OUTCOME.partial;
+  else if (n.win) outcome = OUTCOME.won;
+  else if (n.lost) outcome = OUTCOME.lost;
+  else if (n.struck) outcome = OUTCOME.struck;
+  else if (n.withdrawn) outcome = OUTCOME.withdrawn;
+  let award = null;
+  if (outcome === OUTCOME.won || outcome === OUTCOME.partial) {
+    let vals = [...payAmounts];
+    // "£10,358 made up of £7,089 and £3,269": keep the total, drop its parts.
+    const top = Math.max(0, ...vals);
+    const rest = vals.filter((v) => v !== top).reduce((a, b) => a + b, 0);
+    if (vals.length > 2 && Math.abs(top - rest) <= Math.max(1, top * 0.01)) vals = [top];
+    const sum = vals.reduce((a, b) => a + b, 0);
+    award = totals.length ? Math.max(...totals, 0) : sum;
+    if (totals.length && sum > award && payAmounts.size === 1) award = sum;
+    award = award > 0 && award <= MAX_AWARD ? Math.round(award) : null;
+  }
+  return { outcome, award };
+}
+
+const ABSENT = "(?:in person|did not attend|didn't attend|did not appear|no attendance|no appearance|not present|not represented|unrepresented|absent|did not enter a response|no response|not in attendance|neither present nor represented)";
+const PRESENT = "(?:mr|ms|mrs|miss|mx|dr|professor|prof|sir|counsel|solicitor|advocate|barrister|represented by|representative|trade union|union|consultant|lay representative|citizens advice)";
+
+/** Claimant / respondent representation from the header: 1 represented, 0 not, null unknown. */
+export function representation(text) {
+  const head = flat((text || "").slice(0, 4000)).toLowerCase();
+  const j = head.search(/\bjudgment\b/);
+  const h = j > 0 ? head.slice(0, Math.max(j, 400)) : head;
+  const at = h.search(/representation|appearances|in attendance|for the claimant|attendance/);
+  const seg = at >= 0 ? h.slice(at) : "";
+  const side = (who) => {
+    if (new RegExp(`${who}s?\\s*[:\\-–]?\\s*${ABSENT}`).test(seg) || new RegExp(`${who}\\s+${ABSENT}`).test(h)) return 0;
+    if (new RegExp(`${who}s?\\s*[:\\-–]?\\s*${PRESENT}\\b`).test(seg)) return 1;
+    if (new RegExp(`${who}\\s+represented by`).test(h)) return 1;
+    return null;
+  };
+  let claimant = side("claimant");
+  let respondent = side("respondent");
+  if (respondent === null && /rule 21|failed to (?:present|enter) (?:a )?(?:valid )?response|no response (?:has been|was) (?:presented|received)/.test(flat((text || "").slice(0, 6000)).toLowerCase())) respondent = 0;
+  return { claimant, respondent };
+}
+
+export function respondentType(name) {
+  const s = ` ${(name || "").toLowerCase()} `;
+  if (/\bnhs\b|health board|hospital|ambulance|foundation trust|clinical commissioning|integrated care|healthcare trust|public health/.test(s)) return 3;
+  if (/universit|college|school|academy|educat|multi academy|learning trust/.test(s)) return 4;
+  if (/council|borough|county|ministry|department for|department of|secretary of state|home office|revenue|police|constabulary|fire and rescue|fire & rescue|government|authority|commission|civil service|crown|parliament|hm |his majesty|her majesty|cabinet office|dwp|hmrc|probation|prison/.test(s)) return 2;
+  if (/\b(?:ltd|limited|plc|llp|llc|inc|group|holdings|corporation|company|co\.|lp)\b/.test(s)) return 1;
+  if (/\bt\/a\b|trading as|^ (?:mr|mrs|ms|miss|dr) /.test(s) || /^ [a-z]\.? [a-z'-]+ $/.test(s)) return 5;
+  return 0;
+}
+
+const DOC_TYPES = [
+  ["withdrawal", /withdraw/], ["strike out", /strike|struck/], ["default judgment", /rule 21|rule 22|default/],
+  ["remedy", /remedy/], ["reconsideration", /reconsider/], ["preliminary", /preliminary|open hearing/],
+  ["costs", /costs|preparation time|wasted/], ["correction", /correct/], ["reasons", /reasons|full/],
+  ["dismissal", /dismissal|rule 52|rule 51/], ["judgment", /judg|decision|final/],
+];
+/** Kinds of document published for the decision, from the attachment titles. */
+export function docTypes(attachments) {
+  const out = new Set();
+  for (const a of attachments || []) {
+    const t = String(a.title || a || "").toLowerCase();
+    const tail = t.includes(" - ") ? t.slice(t.lastIndexOf(" - ") + 3) : t.slice(-40);
+    const hit = DOC_TYPES.find(([, re]) => re.test(tail));
+    out.add(hit ? hit[0] : "other");
+  }
+  return [...out];
+}
+
+function cleanSummary(sections) {
+  const seen = new Set();
+  const parts = [];
+  for (const s of sections) {
+    const t = s
+      .replace(/(?:JUDGMENT SENT|AND ENTERED ON THE REGISTER|FOR THE TRIBUNAL OFFICE|For Secretary of the Tribunals|For the Tribunal Office)[\s\S]*$/i, "")
+      .replace(/_{3,}|\.{4,}|…{2,}/g, " ")
+      .replace(/\b\d{4,7}\/\d{4} Page \d+\b/g, "")
+      .replace(/\s+/g, " ").trim();
+    if (t.length > 25 && !seen.has(t) && !/^[\d\s\w,.]{0,30}\d{4}$/.test(t)) { seen.add(t); parts.push(t); }
+  }
+  const out = parts.join(" … ");
+  return out.length > 900 ? `${out.slice(0, out.lastIndexOf(" ", 890))} …` : out;
+}
+
+/** Everything the analytics need from one decision. */
+export function extractFacts(text, { respondent, attachments } = {}) {
+  const sections = judgmentSections(text);
+  const { outcome, award } = outcomeAndAward(sections);
+  const rep = representation(text);
+  const summary = sections.length ? cleanSummary(sections) : null;
+  return {
+    outcome, award, claimant_rep: rep.claimant, respondent_rep: rep.respondent,
+    respondent_type: respondentType(respondent), docs: docTypes(attachments), summary,
+  };
+}

@@ -1,24 +1,29 @@
 import { Link, useLocation } from "react-router-dom";
-import { Scale, LayoutDashboard, BarChart3, FileText, TrendingUp } from "lucide-react";
+import { LayoutDashboard, BarChart3, FileText, Landmark, LineChart, Newspaper, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CASE_LAW_ONLY } from "@/lib/api";
 
 const items = [
   { to: "/app", label: "Matters", icon: LayoutDashboard, id: "nav-matters" },
+  { to: "/decisions", label: "Case law", icon: Landmark, id: "nav-decisions", caseLaw: true },
+  { to: "/tribunal-data", label: "Data", icon: LineChart, id: "nav-tribunal-data", caseLaw: true },
+  { to: "/digest", label: "Daily digest", icon: Newspaper, id: "nav-digest", caseLaw: true },
   { to: "/forms", label: "Tribunal forms", icon: FileText, id: "nav-forms" },
   { to: "/analytics", label: "Insights", icon: BarChart3, id: "nav-analytics" },
-  { to: "/predictor", label: "Outcome predictor", icon: TrendingUp, id: "nav-predictor" },
+  { to: "/predictor", label: "Outcome predictor", icon: TrendingUp, id: "nav-predictor", caseLaw: true },
 ];
 
 export const Nav = () => {
   const loc = useLocation();
+  const shown = CASE_LAW_ONLY ? items.filter((it) => it.caseLaw) : items;
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-stone-50/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
-        <Link to="/" data-testid="nav-logo" className="flex items-center gap-2.5">
+        <Link to={CASE_LAW_ONLY ? "/decisions" : "/"} data-testid="nav-logo" className="flex items-center gap-2.5">
           <span className="font-serif text-2xl font-semibold tracking-tight text-slate-900">Employment</span>
         </Link>
         <nav className="flex items-center gap-1">
-          {items.map((it) => {
+          {shown.map((it) => {
             const active = loc.pathname.startsWith(it.to);
             const Icon = it.icon;
             return (

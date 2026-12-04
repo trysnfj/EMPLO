@@ -10,5 +10,11 @@ export const PREDICTOR = {
 	jobTitleInput: 'predictor-job-title-input',
 	submitButton: 'predictor-submit-button',
 	formError: 'predictor-form-error',
-	pendingNotice: 'predictor-pending-notice',
+	loadError: 'predictor-load-error',
+	result: 'predictor-result',
+	resultChance: 'predictor-result-chance',
+	resultOutcomes: 'predictor-result-outcomes',
+	resultAwards: 'predictor-result-awards',
+	resultNotes: 'predictor-result-notes',
+	similarLink: 'predictor-similar-link',
 };

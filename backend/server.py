@@ -20,6 +20,7 @@ from llm import llm_text, llm_json, SYSTEM_GUARDRAIL, OLLAMA_MODEL
 import intake as intake_mod
 import govforms
 import et1form
+import tribunal_ingest
 
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
@@ -924,6 +925,109 @@ async def export_draft_pdf(draft_id: str):
 
 
 
+# ---------------- employment tribunal decisions (GOV.UK) ----------------
+_tribunal_sync: Dict[str, Any] = {"task": None, "progress": None, "result": None, "error": None}
+TRIBUNAL_LIST_PROJECTION = {"_id": 0, "text": 0, "body_html": 0, "change_history": 0}
+
+
+def _snippet(text: str, q: Optional[str], width: int = 280) -> str:
+    text = " ".join((text or "").split())
+    if not text:
+        return ""
+    i = -1
+    for term in (q or "").split():
+        i = text.lower().find(term.strip('"').lower())
+        if i >= 0:
+            break
+    start = max(0, i - width // 3) if i >= 0 else 0
+    return ("…" if start else "") + text[start:start + width] + ("…" if start + width < len(text) else "")
+
+
+@api_router.get("/tribunal-decisions")
+async def list_tribunal_decisions(q: Optional[str] = None, category: Optional[str] = None,
+                                  country: Optional[str] = None, judge: Optional[str] = None,
+                                  decided_from: Optional[str] = None, decided_to: Optional[str] = None,
+                                  page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
+    """Search ingested decisions. `q` is full-text (title + decision text), or an exact
+    case number like 6006599/2025. `category` is a comma-separated list (all must match)."""
+    import re as _re
+    coll = db[tribunal_ingest.COLLECTION]
+    filt: Dict[str, Any] = {}
+    if category:
+        filt["categories"] = {"$all": [c for c in category.split(",") if c]}
+    if country:
+        filt["country"] = country
+    if judge:
+        filt["judge"] = {"$regex": _re.escape(judge), "$options": "i"}
+    if decided_from or decided_to:
+        filt["decision_date"] = {k: v for k, v in (("$gte", decided_from), ("$lte", decided_to)) if v}
+    proj: Dict[str, Any] = dict(TRIBUNAL_LIST_PROJECTION)
+    sort: Any = [("decision_date", -1)]
+    if q and q.strip():
+        if _re.fullmatch(r"\s*\d{4,7}\s*/\s*\d{4}\s*", q):
+            filt["case_numbers"] = _re.sub(r"\s+", "", q)
+        else:
+            filt["$text"] = {"$search": q}
+            proj = {"_id": 0, "body_html": 0, "change_history": 0, "score": {"$meta": "textScore"}}
+            sort = [("score", {"$meta": "textScore"})]
+    total = await coll.count_documents(filt)
+    items = await coll.find(filt, proj).sort(sort).skip((page - 1) * page_size).limit(page_size).to_list(page_size)
+    for it in items:
+        if "text" in it:
+            it["snippet"] = _snippet(it.pop("text"), q)
+        it.pop("score", None)
+    return {"total": total, "page": page, "page_size": page_size, "items": items,
+            "source": "GOV.UK Employment Tribunal decisions. Contains public sector information licensed under the Open Government Licence v3.0."}
+
+
+@api_router.get("/tribunal-decisions/stats")
+async def tribunal_decision_stats():
+    return await tribunal_ingest.stats(db)
+
+
+@api_router.post("/tribunal-decisions/sync")
+async def start_tribunal_sync(full: bool = False, since: Optional[str] = None, limit: Optional[int] = None):
+    """Start a background sync from GOV.UK (incremental unless full=true)."""
+    import asyncio
+    from datetime import date as _date
+    task = _tribunal_sync["task"]
+    if task and not task.done():
+        raise HTTPException(409, "A sync is already running.")
+    try:
+        since_d = _date.fromisoformat(since) if since else None
+    except ValueError:
+        raise HTTPException(422, "since must be YYYY-MM-DD")
+
+    async def run():
+        _tribunal_sync.update(progress=None, result=None, error=None)
+        try:
+            _tribunal_sync["result"] = await tribunal_ingest.sync(
+                db, full=full, since=since_d, limit=limit,
+                progress=lambda p: _tribunal_sync.__setitem__("progress", p))
+        except Exception as e:
+            logger.exception("tribunal sync failed")
+            _tribunal_sync["error"] = str(e)
+
+    _tribunal_sync["task"] = asyncio.create_task(run())
+    return {"started": True, "full": full, "since": since, "limit": limit}
+
+
+@api_router.get("/tribunal-decisions/sync")
+async def tribunal_sync_status():
+    task = _tribunal_sync["task"]
+    return {"running": bool(task and not task.done()), "progress": _tribunal_sync["progress"],
+            "result": _tribunal_sync["result"], "error": _tribunal_sync["error"]}
+
+
+@api_router.get("/tribunal-decisions/{slug}")
+async def get_tribunal_decision(slug: str):
+    d = await db[tribunal_ingest.COLLECTION].find_one({"slug": slug}, {"_id": 0})
+    if not d:
+        raise HTTPException(404, "Decision not found")
+    return d
+
+
+
 app.include_router(api_router)
 
 
@@ -941,6 +1045,10 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
+    try:
+        await tribunal_ingest.ensure_indexes(db)
+    except Exception as e:
+        logger.error(f"Tribunal index setup failed: {e}")
     try:
         init_storage()
         logger.info("Storage initialized")

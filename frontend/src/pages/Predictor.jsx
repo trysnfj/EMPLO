@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { TrendingUp, Info } from "lucide-react";
+import { TrendingUp, Info, Loader2, ArrowUpRight, AlertTriangle, ArrowUp, ArrowDown } from "lucide-react";
 import { Nav } from "@/components/Nav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,48 +12,20 @@ import {
   Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { PREDICTOR } from "@/constants/testIds";
+import { api } from "@/lib/api";
+import { categoryLabel, nf, formatDate } from "@/lib/tribunal";
+import { OUTCOME_COLORS, OUTCOME_LABELS, gbp, pct } from "@/lib/insights";
+import { CLAIM_TYPES, INDUSTRIES, prepare, forecast } from "@/lib/predictor";
 
-// Claim types follow the jurisdiction categories used on GOV.UK tribunal decisions.
-export const CLAIM_TYPES = [
-  "Age Discrimination",
-  "Breach of Contract",
-  "Disability Discrimination",
-  "Equal Pay",
-  "Holiday Pay",
-  "Maternity / Pregnancy Discrimination",
-  "Part-Time Workers",
-  "Public Interest Disclosure (Whistleblowing)",
-  "Race Discrimination",
-  "Redundancy Pay",
-  "Religion or Belief Discrimination",
-  "Sex Discrimination",
-  "Sexual Orientation Discrimination",
-  "Unfair Dismissal",
-  "Unlawful Deduction from Wages",
-  "Working Time Regulations",
-];
-
-export const INDUSTRIES = [
-  "Advertising",
-  "Agriculture",
-  "Construction",
-  "Education",
-  "Energy & Utilities",
-  "Financial Services",
-  "Healthcare",
-  "Hospitality",
-  "Information Technology",
-  "Legal Services",
-  "Logistics & Transport",
-  "Manufacturing",
-  "Media & Entertainment",
-  "Public Sector",
-  "Real Estate",
-  "Retail",
-  "Social Care",
-  "Telecommunications",
-  "Other",
-];
+// The analytics payload and the fitted model are shared across submissions on this page.
+let prepared = null;
+async function loadModel() {
+  if (prepared) return prepared;
+  const { data } = await api.get("/tribunal-decisions/analytics");
+  await new Promise((r) => setTimeout(r, 0)); // let the loading state paint before fitting
+  prepared = prepare(data);
+  return prepared;
+}
 
 const Field = ({ id, label, children }) => (
   <div className="space-y-2">
@@ -65,7 +37,8 @@ const Field = ({ id, label, children }) => (
 export default function Predictor() {
   const [form, setForm] = useState({ claimType: "", salary: "", service: "", industry: "", jobTitle: "" });
   const [error, setError] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [status, setStatus] = useState("idle"); // idle | loading | done | error
+  const [result, setResult] = useState(null);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: typeof v === "string" ? v : v.target.value }));
 
@@ -80,13 +53,23 @@ export default function Predictor() {
     return "";
   };
 
-  const onSubmit = (e) => {
+  const onSubmit = async (e) => {
     e.preventDefault();
     const msg = validate();
     setError(msg);
     if (msg) return;
-    // The prediction service is not connected yet.
-    setSubmitted(true);
+    setStatus("loading");
+    try {
+      const prep = await loadModel();
+      const rtype = INDUSTRIES.find(([name]) => name === form.industry)[1];
+      const out = forecast(prep, { cat: form.claimType, rtype, salary: Number(form.salary), service: Number(form.service) }, categoryLabel);
+      if (!out) throw new Error("model not ready");
+      setResult({ ...out, cat: form.claimType, industry: form.industry, salary: Number(form.salary) });
+      setStatus("done");
+      setTimeout(() => document.getElementById("predictor-result")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    } catch {
+      setStatus("error");
+    }
   };
 
   return (
@@ -126,7 +109,7 @@ export default function Predictor() {
                 <SelectValue placeholder="Select claim type" />
               </SelectTrigger>
               <SelectContent>
-                {CLAIM_TYPES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                {CLAIM_TYPES.map(([label, slug]) => <SelectItem key={slug} value={slug}>{label}</SelectItem>)}
               </SelectContent>
             </Select>
           </Field>
@@ -148,7 +131,7 @@ export default function Predictor() {
                 <SelectValue placeholder="Select industry" />
               </SelectTrigger>
               <SelectContent>
-                {INDUSTRIES.map((i) => <SelectItem key={i} value={i}>{i}</SelectItem>)}
+                {INDUSTRIES.map(([i]) => <SelectItem key={i} value={i}>{i}</SelectItem>)}
               </SelectContent>
             </Select>
           </Field>
@@ -163,24 +146,161 @@ export default function Predictor() {
               data-testid={PREDICTOR.formError}>{error}</p>
           )}
 
-          {submitted && !error && (
-            <div role="status" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900"
-              data-testid={PREDICTOR.pendingNotice}>
-              <Info className="mt-0.5 h-4 w-4 shrink-0" />
-              Predictions are not live yet. Your details have not been saved.
+          {status === "error" && (
+            <div role="alert" className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900"
+              data-testid={PREDICTOR.loadError}>
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              We couldn't load the tribunal data just now. Please try again in a moment.
             </div>
           )}
 
-          <Button type="submit" size="lg" className="w-full bg-green-800 text-white hover:bg-green-900"
+          <Button type="submit" size="lg" disabled={status === "loading"} className="w-full bg-green-800 text-white hover:bg-green-900"
             data-testid={PREDICTOR.submitButton}>
-            Predict My Outcome
+            {status === "loading" ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Analysing decisions…</> : "Predict My Outcome"}
           </Button>
 
           <p className="text-center text-xs text-slate-500">
             Based on published Employment Tribunal decisions on GOV.UK. Not legal advice.
           </p>
         </form>
+
+        {status === "done" && result && <Result r={result} />}
       </main>
+    </div>
+  );
+}
+
+const OUTCOME_ORDER = ["won", "partly won", "withdrawn or settled", "struck out", "lost"];
+const DARK_TEXT = new Set(["partly won", "withdrawn or settled", "struck out"]);
+
+function OutcomeBar({ outcomes }) {
+  const parts = OUTCOME_ORDER.map((k) => ({ k, n: outcomes.counts[k] || 0 })).filter((x) => x.n > 0);
+  return (
+    <div>
+      <div className="flex h-7 w-full gap-0.5" role="img"
+        aria-label={parts.map((x) => `${OUTCOME_LABELS[x.k]} ${pct(x.n / outcomes.total)}`).join(", ")}>
+        {parts.map((x) => {
+          const share = x.n / outcomes.total;
+          return (
+            <div key={x.k} title={`${OUTCOME_LABELS[x.k]}: ${pct(share)} (${nf.format(x.n)} decisions)`}
+              className="flex items-center rounded px-1.5 text-xs font-medium"
+              style={{ width: `${share * 100}%`, background: OUTCOME_COLORS[x.k], color: DARK_TEXT.has(x.k) ? "#0f172a" : "#ffffff" }}>
+              {share >= 0.09 ? pct(share) : ""}
+            </div>
+          );
+        })}
+      </div>
+      <ul className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+        {OUTCOME_ORDER.map((k) => (
+          <li key={k} className="flex items-center gap-2 text-slate-700">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: OUTCOME_COLORS[k] }} />
+            <span className="flex-1">{OUTCOME_LABELS[k]}</span>
+            <span className="tabular-nums text-slate-900">{pct((outcomes.counts[k] || 0) / outcomes.total)}</span>
+            <span className="w-16 text-right tabular-nums text-xs text-slate-500">{nf.format(outcomes.counts[k] || 0)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const Section = ({ title, children, testId }) => (
+  <section className="border-t border-slate-200 pt-6" data-testid={testId}>
+    <h3 className="text-xs font-medium uppercase tracking-[0.2em] text-slate-500">{title}</h3>
+    <div className="mt-3">{children}</div>
+  </section>
+);
+
+function Result({ r }) {
+  const label = categoryLabel(r.cat);
+  const a = r.awards;
+  const weekly = r.salary > 0 ? r.salary / 52 : null;
+  return (
+    <div id="predictor-result" data-testid={PREDICTOR.result}
+      className="mt-8 scroll-mt-24 space-y-6 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
+      <div>
+        <div className="text-xs font-medium uppercase tracking-[0.2em] text-slate-500">Your result</div>
+        <h2 className="mt-1 font-serif text-3xl font-semibold text-slate-900">{label} · {r.industry}</h2>
+      </div>
+
+      <div data-testid={PREDICTOR.resultChance}>
+        <div className="font-serif text-6xl font-semibold tracking-tight text-slate-900">{pct(r.p)}</div>
+        <p className="mt-2 text-slate-700">
+          Estimated chance of winning at least part of the claim <strong>if it is decided at a hearing</strong>.
+          Across all decided claims the figure is {pct(r.baseRate)}.
+        </p>
+        {r.factors.length > 0 && (
+          <ul className="mt-3 space-y-1 text-sm text-slate-600">
+            {r.factors.slice(0, 3).map((f) => (
+              <li key={f.name} className="flex items-center gap-1.5">
+                {f.value > 0 ? <ArrowUp className="h-3.5 w-3.5 text-[#1757ac]" /> : <ArrowDown className="h-3.5 w-3.5 text-[#b52324]" />}
+                {f.label} {f.value > 0 ? "raises" : "lowers"} the estimate
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {r.notes.length > 0 && (
+        <div data-testid={PREDICTOR.resultNotes} className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>{r.notes.map((n) => <p key={n}>{n}</p>)}</div>
+        </div>
+      )}
+
+      <Section title={`How ${label.toLowerCase()} decisions ended`} testId={PREDICTOR.resultOutcomes}>
+        {r.outcomes.total > 0 ? (
+          <>
+            <OutcomeBar outcomes={r.outcomes} />
+            <p className="mt-3 text-xs text-slate-500">
+              {nf.format(r.outcomes.total)} published decisions since 2015 that include this claim type.
+              Most claims settle through ACAS before a judgment is published, so these are not all claims.
+            </p>
+          </>
+        ) : <p className="text-sm text-slate-600">Not enough published decisions to show this yet.</p>}
+      </Section>
+
+      <Section title="Awards when the claimant won" testId={PREDICTOR.resultAwards}>
+        {a && a.n >= 10 ? (
+          <>
+            <div className="grid grid-cols-3 gap-4">
+              {[["Lower quarter", a.p25], ["Median", a.p50], ["Upper quarter", a.p75]].map(([k, v]) => (
+                <div key={k}>
+                  <div className="text-xs text-slate-500">{k}</div>
+                  <div className="text-2xl font-semibold tabular-nums text-slate-900">{gbp(v)}</div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-sm text-slate-700">
+              Half of the {nf.format(a.n)} awards found were between {gbp(a.p25)} and {gbp(a.p75)}.
+              {weekly ? ` On your salary the median is about ${Math.max(1, Math.round(a.p50 / weekly))} weeks' gross pay.` : ""}
+            </p>
+          </>
+        ) : <p className="text-sm text-slate-600">Too few awards for this claim type to give a reliable range.</p>}
+      </Section>
+
+      <Link to={`/decisions?category=${r.cat}`} data-testid={PREDICTOR.similarLink}
+        className="inline-flex items-center gap-1 text-sm font-medium text-green-800 underline underline-offset-2 hover:text-green-900">
+        Read similar {label.toLowerCase()} decisions <ArrowUpRight className="h-4 w-4" />
+      </Link>
+
+      <details className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
+        <summary className="cursor-pointer font-medium text-slate-800">About this estimate</summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            Outcomes and awards are read automatically from the text of published judgments on GOV.UK, so some will be wrong.
+            The chance is a statistical model fitted to {nf.format(r.evaluation ? r.evaluation.trainN + r.evaluation.testN : 0)} decided claims
+            using claim type, country, representation and the kind of employer.
+            {r.evaluation && ` Tested on ${r.evaluation.testYears.join(" and ")} decisions it had not seen, it ranked winners above losers ${pct(r.evaluation.auc)} of the time.`}
+          </p>
+          <p>
+            We assumed the claim is in England &amp; Wales, and averaged over whether you and your employer have a lawyer.
+            Salary is used only to express awards in weeks of pay. Job title and exact length of service are not recorded in the data, so they don't change the estimate.
+          </p>
+          {r.asOf && <p>Data last updated {formatDate(r.asOf)}.</p>}
+          <p>This is general information, not legal advice. ACAS offers free advice, and early conciliation is required before most claims.</p>
+        </div>
+      </details>
     </div>
   );
 }
