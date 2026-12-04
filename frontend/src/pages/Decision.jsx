@@ -101,6 +101,9 @@ export default function Decision() {
       .catch((e) => setErr(e?.response?.status === 404 ? "This decision is not in the library." : "Could not load the decision."));
   }, [slug]);
 
+  useEffect(() => {
+    if (d) document.title = `${d.claimant && d.respondent ? `${d.claimant} v ${d.respondent}` : d.title} · Case law`;
+  }, [d]);
   const blocks = useMemo(() => formatDecision(d?.text), [d]);
   const headings = useMemo(() => blocks.map((b, i) => ({ ...b, i })).filter((b) => b.type === "heading"), [blocks]);
   const re = useMemo(() => termsRegex(queryTerms(find)), [find]);

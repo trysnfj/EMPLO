@@ -1,6 +1,9 @@
 import axios from "axios";
 
-export const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+export const API = `${process.env.REACT_APP_BACKEND_URL || ""}/api`;
+
+// Standalone "Case law" build (Cloudflare): only the decisions pages are available.
+export const CASE_LAW_ONLY = process.env.REACT_APP_CASE_LAW_ONLY === "true";
 
 export function getWorkspaceId() {
   let id = localStorage.getItem("cp_workspace_id");

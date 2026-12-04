@@ -1,6 +1,7 @@
 import { Link, useLocation } from "react-router-dom";
 import { Scale, LayoutDashboard, BarChart3, FileText, Landmark } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { CASE_LAW_ONLY } from "@/lib/api";
 
 const items = [
   { to: "/app", label: "Matters", icon: LayoutDashboard, id: "nav-matters" },
@@ -11,14 +12,15 @@ const items = [
 
 export const Nav = () => {
   const loc = useLocation();
+  const shown = CASE_LAW_ONLY ? items.filter((it) => it.to === "/decisions") : items;
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-stone-50/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
-        <Link to="/" data-testid="nav-logo" className="flex items-center gap-2.5">
+        <Link to={CASE_LAW_ONLY ? "/decisions" : "/"} data-testid="nav-logo" className="flex items-center gap-2.5">
           <span className="font-serif text-2xl font-semibold tracking-tight text-slate-900">Employment</span>
         </Link>
         <nav className="flex items-center gap-1">
-          {items.map((it) => {
+          {shown.map((it) => {
             const active = loc.pathname.startsWith(it.to);
             const Icon = it.icon;
             return (

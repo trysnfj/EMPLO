@@ -5,7 +5,7 @@ import {
   Search, X, Landmark, RefreshCw, ChevronLeft, ChevronRight, Gavel, CalendarDays,
   SlidersHorizontal, ArrowUpRight, Info,
 } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, CASE_LAW_ONLY } from "@/lib/api";
 import { Nav } from "@/components/Nav";
 import { cn } from "@/lib/utils";
 import {
@@ -89,7 +89,7 @@ function ResultCard({ d, re, q, onCategory }) {
         <p className="mt-2 text-sm leading-relaxed text-slate-600"><Highlight text={d.snippet} re={re} /></p>
       )}
       {!d.snippet && d.detail_fetched === false && (
-        <p className="mt-2 text-xs italic text-slate-400">Full text not downloaded yet.</p>
+        <p className="mt-2 text-xs italic text-slate-400">{CASE_LAW_ONLY ? "Not yet indexed for full-text search. Open to read the decision." : "Full text not downloaded yet."}</p>
       )}
 
       {cats.length > 0 && (
@@ -172,10 +172,13 @@ function SyncPanel({ stats, onSynced }) {
   const last = stats?.state?.last_run?.finished_at;
   let line = last ? `Updated ${timeAgo(last)}` : "Not synced yet";
   if (running) {
-    line = p?.phase === "detail" ? `Downloading decisions ${nf.format(p.done || 0)} / ${nf.format(p.remaining || 0)}`
+    line = p?.phase === "detail" ? (p.done != null ? `Downloading decisions ${nf.format(p.done || 0)} / ${nf.format(p.remaining || 0)}` : "Downloading full text…")
       : p?.phase === "list" ? `Listing ${p.window}…` : "Starting…";
   }
-  const pct = running && p?.phase === "detail" && p.remaining ? Math.min(100, Math.round((p.done / p.remaining) * 100)) : null;
+  const pct = running && p?.phase === "detail" && p.remaining && p.done != null ? Math.min(100, Math.round((p.done / p.remaining) * 100)) : null;
+  const backfill = stats?.state?.backfill;
+  const backfillLine = backfill && !backfill.done && backfill.window_end
+    ? `Back-filling: reached ${formatDate(backfill.window_end, { month: "short", year: "numeric" })}, going back to 2017.` : null;
 
   return (
     <div className="w-full rounded-lg border border-slate-200 bg-white p-4 sm:w-72" data-testid="sync-panel">
@@ -195,6 +198,7 @@ function SyncPanel({ stats, onSynced }) {
       {stats && stats.pending_details > 0 && !running && (
         <div className="mt-2 text-xs text-slate-500">{nf.format(stats.pending_details)} decisions listed but not yet downloaded.</div>
       )}
+      {backfillLine && !running && <div className="mt-1 text-xs text-slate-500" data-testid="backfill-line">{backfillLine}</div>}
     </div>
   );
 }
@@ -220,6 +224,7 @@ export default function Decisions() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const topRef = useRef(null);
 
+  useEffect(() => { document.title = "Employment Tribunal decisions · Case law"; }, []);
   useEffect(() => setDraft(q), [q]);
   useEffect(() => setJudgeDraft(judge), [judge]);
 
@@ -247,7 +252,7 @@ export default function Decisions() {
         decided_from: from || undefined, decided_to: to || undefined, page, page_size: PAGE_SIZE,
       },
     }).then(({ data }) => { if (live) setData(data); })
-      .catch(() => { if (live) setError("Search failed. Check that the backend is running."); })
+      .catch((e) => { if (live) setError(e?.response?.data?.detail || "Search failed. Please try again in a moment."); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [q, country, judge, cats, from, to, page]);
@@ -400,6 +405,11 @@ export default function Decisions() {
           <p className="mt-2 hidden items-center gap-1.5 text-xs text-slate-500 sm:flex">
             <Info className="h-3.5 w-3.5" /> Use quotes for exact phrases and a minus sign to exclude a word, e.g. <code className="rounded bg-white px-1 text-slate-700">"unfair dismissal" -redundancy</code>
           </p>
+          {stats?.fulltext_days > 0 && (
+            <p className="mt-1 text-xs text-slate-500" data-testid="coverage-note">
+              Full-text search covers decisions from the last {stats.fulltext_days >= 365 && stats.fulltext_days % 365 === 0 ? `${stats.fulltext_days / 365 === 1 ? "12 months" : `${stats.fulltext_days / 365} years`}` : `${stats.fulltext_days} days`}. Older decisions can be found by party name or case number, and every decision opens in full.
+            </p>
+          )}
         </div>
       </div>
 
@@ -419,7 +429,7 @@ export default function Decisions() {
         <section aria-live="polite">
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4">
             <div className="mr-2 text-sm text-slate-600" data-testid="result-count">
-              {loading ? "Searching…" : <><span className="font-semibold tabular-nums text-slate-900">{nf.format(total)}</span> {total === 1 ? "decision" : "decisions"}</>}
+              {loading ? "Searching…" : <><span className="font-semibold tabular-nums text-slate-900">{nf.format(total)}{data?.total_capped ? "+" : ""}</span> {total === 1 ? "decision" : "decisions"}</>}
               {!loading && <span className="text-slate-400"> · {q ? "most relevant first" : "newest decision first"}</span>}
             </div>
             {q && <Chip onRemove={() => update({ q: "" })} testid="chip-remove-q">“{q}”</Chip>}
@@ -448,10 +458,18 @@ export default function Decisions() {
               empty ? (
                 <div className="rounded-lg border border-dashed border-slate-300 bg-white p-10" data-testid="empty-dataset">
                   <h2 className="font-serif text-2xl font-semibold text-slate-900">No decisions downloaded yet</h2>
-                  <p className="mt-2 max-w-lg text-sm text-slate-600">
-                    Press <strong>Update</strong> to start downloading from GOV.UK. The first full download is about 136,000 decisions and takes a few hours, so it is best run from the server:
-                  </p>
-                  <pre className="mt-4 overflow-x-auto rounded-md bg-slate-900 px-4 py-3 font-mono text-xs text-slate-100">cd backend &amp;&amp; python tribunal_ingest.py sync --full</pre>
+                  {CASE_LAW_ONLY ? (
+                    <p className="mt-2 max-w-lg text-sm text-slate-600">
+                      The library fills itself from GOV.UK every minute, newest decisions first. Check back in a few minutes, or press <strong>Update</strong> to fetch a batch now.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mt-2 max-w-lg text-sm text-slate-600">
+                        Press <strong>Update</strong> to start downloading from GOV.UK. The first full download is about 136,000 decisions and takes a few hours, so it is best run from the server:
+                      </p>
+                      <pre className="mt-4 overflow-x-auto rounded-md bg-slate-900 px-4 py-3 font-mono text-xs text-slate-100">cd backend &amp;&amp; python tribunal_ingest.py sync --full</pre>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="rounded-lg border border-slate-200 bg-white p-10 text-center" data-testid="no-results">

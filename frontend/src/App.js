@@ -1,5 +1,6 @@
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { CASE_LAW_ONLY } from "@/lib/api";
 import { Toaster } from "@/components/ui/sonner";
 import Landing from "@/pages/Landing";
 import Dashboard from "@/pages/Dashboard";
@@ -15,6 +16,13 @@ function App() {
     <div className="App">
       <div className="grain-overlay" />
       <BrowserRouter>
+        {CASE_LAW_ONLY ? (
+          <Routes>
+            <Route path="/decisions" element={<Decisions />} />
+            <Route path="/decisions/:slug" element={<Decision />} />
+            <Route path="*" element={<Navigate to="/decisions" replace />} />
+          </Routes>
+        ) : (
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/app" element={<Dashboard />} />
@@ -25,6 +33,7 @@ function App() {
           <Route path="/decisions" element={<Decisions />} />
           <Route path="/decisions/:slug" element={<Decision />} />
         </Routes>
+        )}
       </BrowserRouter>
       <Toaster position="top-right" richColors />
     </div>

@@ -1,0 +1,37 @@
+// Case law (Employment Tribunal decisions) on Cloudflare Workers + D1.
+// Deployed by Workers Builds from GitHub: root directory "cloudflare", deploy command "npx wrangler deploy".
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "emplo-case-law",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+
+  // Builds the React app in "case law only" mode, served as static assets.
+  "build": {
+    "command": "cd ../frontend && yarn install --network-timeout 600000 && CI=false GENERATE_SOURCEMAP=false REACT_APP_BACKEND_URL= REACT_APP_CASE_LAW_ONLY=true yarn build"
+  },
+  "assets": {
+    "directory": "../frontend/build",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  "d1_databases": [
+    { "binding": "DB", "database_name": "emplo-case-law", "database_id": "6a849f4e-e24d-4ed7-9917-9e9464e6788f" }
+  ],
+
+  // One small sync slice every minute (see src/sync.js).
+  "triggers": { "crons": ["* * * * *"] },
+
+  // Workers Free defaults. On Workers Paid: FULLTEXT_DAYS "0" (index everything),
+  // DAILY_WRITE_BUDGET "0" (no cap), LIST_PAGE_SIZE "1000", DETAILS_PER_RUN "100".
+  "vars": {
+    "FULLTEXT_DAYS": "365",
+    "DAILY_WRITE_BUDGET": "60000",
+    "LIST_PAGE_SIZE": "250",
+    "DETAILS_PER_RUN": "10"
+  },
+
+  "observability": { "enabled": true }
+}
