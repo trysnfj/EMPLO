@@ -64,15 +64,21 @@ export function claimsByYear(catYear) {
  * Keys as quantileMap expects: a claim type, "all", "yYYYY", "rtN" and "c|<claim type>|YYYY".
  * Percentiles use the nearest rank: p25 is the ceil(n/4)th smallest award, and so on.
  */
-export function awardStats(awards, edges) {
+/** Claim types of an award or combo row: "[i,j]" indexes into `names` (combo_cats), or slugs in older data. */
+export function rowCats(catsJson, names = []) {
+  let cats = [];
+  try { cats = JSON.parse(catsJson || "[]"); } catch { /* none */ }
+  return cats.map((c) => (typeof c === "number" ? names[c] : c)).filter(Boolean);
+}
+
+export function awardStats(awards, edges, names = []) {
   const groups = new Map();
   const hist = new Map();
   const add = (k, v) => { let g = groups.get(k); if (!g) groups.set(k, (g = [])); g.push(v); };
   const bump = (cat, b) => hist.set(`${cat}\u0000${b}`, (hist.get(`${cat}\u0000${b}`) || 0) + 1);
   const bucket = (v) => { let i = 0; while (i < edges.length - 1 && v >= edges[i + 1]) i += 1; return i; };
   for (const [award, catsJson, year, rtype] of awards || []) {
-    let cats = [];
-    try { cats = JSON.parse(catsJson || "[]"); } catch { /* none */ }
+    const cats = rowCats(catsJson, names);
     const b = bucket(award);
     add("all", award); bump("*", b);
     if (year) add(`y${year}`, award);

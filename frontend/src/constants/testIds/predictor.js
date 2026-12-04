@@ -4,6 +4,7 @@
 export const PREDICTOR = {
 	breadcrumbHome: 'predictor-breadcrumb-home',
 	claimTypeSelect: 'predictor-claim-type-select',
+	claimOption: 'predictor-claim',
 	salaryInput: 'predictor-salary-input',
 	serviceInput: 'predictor-service-input',
 	industrySelect: 'predictor-industry-select',
@@ -15,6 +16,7 @@ export const PREDICTOR = {
 	resultChance: 'predictor-result-chance',
 	resultOutcomes: 'predictor-result-outcomes',
 	resultAwards: 'predictor-result-awards',
+	resultHeads: 'predictor-result-heads',
 	resultNotes: 'predictor-result-notes',
 	similarLink: 'predictor-similar-link',
 };

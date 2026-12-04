@@ -51,3 +51,32 @@ test("respondent types", () => {
   assert.equal(respondentType("Leeds City Council"), 2);
   assert.equal(respondentType("Acme Ltd"), 1);
 });
+
+test("amounts as PDF text extraction writes them", async () => {
+  const { parseAmount } = await import("../src/extract.js");
+  const cases = [["19, 402", 19402], ["1 ,080 (gross)", 1080], ["6 609, which", 6609], ["12.346.95, comprised", 12346.95],
+    ["10.380 which", 10380], ["8,772.531 4", 8772.53], ["5,100.00 3", 5100], ["1028. 4 The", 1028], ["500 2 The", 500],
+    ["1,234,567.89", 1234567.89], ["30 by 24 July", 30], ["11.50 per hour", 11.5]];
+  for (const [s, want] of cases) assert.ok(Math.abs(parseAmount(s) - want) < 0.001, `${s} -> ${parseAmount(s)}`);
+});
+
+test("heads of loss and their total", () => {
+  const f = extractFacts(judgment(`1. The claimant's complaints of unfair dismissal and disability discrimination succeed.
+2. The respondent shall pay the following amounts to the claimant: a. Basic award for unfair dismissal: £14,807.54. b. Compensation for disability discrimination: i. Past financial loss: £13,337; ii. Injury to feelings: £20,000; and iii. Personal injury: £10,000. c. Interest on awards: £5,396.45.
+3. Total interest: £5.396.45.`), {});
+  assert.equal(f.outcome, OUTCOME.won);
+  assert.deepEqual(f.heads, { basic: 14808, fin: 13337, itf: 20000, psy: 10000, interest: 5396 });
+  assert.equal(f.award, 63541);
+});
+
+test("a breakdown under a stated total, with '£.' amounts", () => {
+  const f = extractFacts(judgment("1. The claims succeed. 2. The Respondent is ordered to pay to the Claimant compensation in the sum of £2, 202.37 which comprises the following: Unfair dismissal £1, 458.21 s.1 failure to provide employment particulars £. 200.47 Balance of notice pay £. 543.69 TOTAL £2, 202.37"), {});
+  assert.deepEqual(f.heads, { ud: 1458, particulars: 200, notice: 544 });
+  assert.equal(f.award, 2202);
+});
+
+test("an unlabelled sum on a single-claim case takes its head from the claim type", () => {
+  const f = extractFacts(judgment("1. The claim succeeds. 2. The respondent shall pay the claimant £6 609, which is the gross sum."), { cats: ["unlawful-deduction-from-wages"] });
+  assert.deepEqual(f.heads, { wages: 6609 });
+  assert.equal(f.award, 6609);
+});

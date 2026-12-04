@@ -4,6 +4,8 @@
 // (keys "an_*"), so the Worker never parses or builds large objects: the free plan allows
 // only ~10ms of CPU per invocation. The /analytics endpoint splices the stored JSON together.
 
+import { CATEGORIES } from "./categories.js";
+
 export const AWARD_EDGES = [0, 500, 1000, 2000, 3000, 5000, 7500, 10000, 15000, 20000, 30000, 50000,
   75000, 100000, 150000, 250000, 500000, 1000000];
 const FIRST_YEAR = 2015;
@@ -28,6 +30,9 @@ const CUBE = `c AS (
       json_extract(j.value, '$[8]') AS asum, json_extract(j.value, '$[9]') AS bsum
     FROM meta AS m, json_each(m.value, '$.rows') AS j WHERE m.key LIKE 'cube\\_%' ESCAPE '\\')`;
 const sumIf = (cond, col = "n") => `sum(CASE WHEN ${cond} THEN ${col} ELSE 0 END)`;
+
+// cats JSON text -> "[i,j]" with indexes into CATEGORIES (an unknown slug stays a quoted string).
+const catCodes = (col) => CATEGORIES.reduce((sql, c, i) => `replace(${sql}, '"${c}"', '${i}')`, col);
 
 export function analyticsSql() {
   return [
@@ -57,6 +62,10 @@ export function analyticsSql() {
     put("an_year", `WITH ${CUBE} SELECT json_group_array(json_array(y, country, outcome, n, awards, award_sum)) AS v FROM (
         SELECT y, country, outcome, sum(n) AS n, sum(aw) AS awards, sum(asum) AS award_sum
         FROM c WHERE y >= '${FIRST_YEAR}' GROUP BY y, country, outcome)`),
+    // Outcomes per exact combination of claim types (the predictor sums every combination that includes
+    // the ones a user picks). ["[i,j]" indexes into combo_cats, outcome, n]
+    put("an_combo", `WITH ${CUBE} SELECT json_group_array(json_array(${catCodes("cats")}, outcome, n)) AS v FROM (
+        SELECT cats, outcome, sum(n) AS n FROM c WHERE y >= '${FIRST_YEAR}' AND outcome >= 0 GROUP BY cats, outcome)`),
     put("an_rep", `WITH ${CUBE} SELECT json_group_array(json_array(crep, rrep, rtype, outcome, n)) AS v FROM (
         SELECT crep, rrep, rtype, outcome, sum(n) AS n FROM c WHERE outcome >= 0 GROUP BY crep, rrep, rtype, outcome)`),
     // Training rows for the forecast (outcomes won, partly won, lost), one meta row per year.
@@ -67,8 +76,9 @@ export function analyticsSql() {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     // 3. award figures: the awarded decisions themselves, read through the partial index. Percentiles
     //    and histograms are worked out in the browser (window functions in D1 re-read rows many times).
-    put("an_awards", `SELECT json_group_array(json_array(award, cats, ${year}, respondent_type)) AS v FROM (
-        SELECT award, cats, decision_date, respondent_type FROM facts INDEXED BY facts_awarded WHERE ${AWARDED})`),
+    // [award, cats ("[i,j]", see combo_cats), year, respondent type, heads of loss (JSON text or null)]
+    put("an_awards", `SELECT json_group_array(json_array(award, ${catCodes("cats")}, ${year}, respondent_type, heads)) AS v FROM (
+        SELECT award, cats, decision_date, respondent_type, heads FROM facts INDEXED BY facts_awarded WHERE ${AWARDED})`),
     put("an_top", `SELECT json_group_array(json_array(slug, title, decision_date, award, cats)) AS v FROM (
         SELECT slug, title, decision_date, award, cats FROM facts INDEXED BY facts_awarded WHERE ${AWARDED} ORDER BY award DESC LIMIT 25)`),
   ];
@@ -93,6 +103,7 @@ export async function analyticsJson(db, extra) {
   }
   parts.push(`"ml":{${ml.join(",")}}`);
   parts.push(`"award_edges":${JSON.stringify(AWARD_EDGES)}`);
+  parts.push(`"combo_cats":${JSON.stringify(CATEGORIES)}`);
   for (const [k, v] of Object.entries(extra || {})) parts.push(`${JSON.stringify(k)}:${JSON.stringify(v)}`);
   return `{${parts.join(",")}}`;
 }

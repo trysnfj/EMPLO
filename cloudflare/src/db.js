@@ -3,7 +3,12 @@ import schemaSql from "../schema.sql";
 let schemaReady = null;
 
 // Columns added after the first deploy (SQLite has no ADD COLUMN IF NOT EXISTS).
-const COLUMNS = [["decisions", "summary", "TEXT"]];
+const COLUMNS = [["decisions", "summary", "TEXT"], ["facts", "heads", "TEXT"]];
+// Statements that need those columns.
+const AFTER_COLUMNS = [
+  // Won claims stored before heads of loss were extracted; headsStep in src/sync.js works through them.
+  "CREATE INDEX IF NOT EXISTS facts_heads_todo ON facts(id) WHERE heads IS NULL AND outcome IN (1, 2)",
+];
 
 async function migrate(db) {
   const stmts = schemaSql
@@ -21,6 +26,7 @@ async function migrate(db) {
       if (table === "decisions") await db.prepare("UPDATE decisions SET detail_state = 0, attempts = 0 WHERE detail_state IN (1, 2)").run();
     }
   }
+  for (const sql of AFTER_COLUMNS) await db.prepare(sql).run();
 }
 
 /** Apply the schema once per isolate. */

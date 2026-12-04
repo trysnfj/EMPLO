@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { TrendingUp, Info, Loader2, ArrowUpRight, AlertTriangle, ArrowUp, ArrowDown } from "lucide-react";
+import { TrendingUp, Info, Loader2, ArrowUpRight, AlertTriangle, ArrowUp, ArrowDown, Check } from "lucide-react";
 import { Nav } from "@/components/Nav";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,8 @@ import { PREDICTOR } from "@/constants/testIds";
 import { api } from "@/lib/api";
 import { categoryLabel, nf, formatDate } from "@/lib/tribunal";
 import { OUTCOME_COLORS, OUTCOME_LABELS, gbp, pct } from "@/lib/insights";
-import { CLAIM_TYPES, INDUSTRIES, prepare, forecast } from "@/lib/predictor";
+import { CLAIM_TYPES, INDUSTRIES, MAX_CLAIMS, prepare, forecast } from "@/lib/predictor";
+import { cn } from "@/lib/utils";
 
 // The analytics payload and the fitted model are shared across submissions on this page.
 let prepared = null;
@@ -35,15 +36,20 @@ const Field = ({ id, label, children }) => (
 );
 
 export default function Predictor() {
-  const [form, setForm] = useState({ claimType: "", salary: "", service: "", industry: "", jobTitle: "" });
+  const [form, setForm] = useState({ claims: [], salary: "", service: "", industry: "", jobTitle: "" });
   const [error, setError] = useState("");
   const [status, setStatus] = useState("idle"); // idle | loading | done | error
   const [result, setResult] = useState(null);
 
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: typeof v === "string" ? v : v.target.value }));
+  const toggleClaim = (slug) => setForm((f) => {
+    if (f.claims.includes(slug)) return { ...f, claims: f.claims.filter((c) => c !== slug) };
+    if (f.claims.length >= MAX_CLAIMS) return f;
+    return { ...f, claims: [...f.claims, slug] };
+  });
 
   const validate = () => {
-    if (!form.claimType) return "Please select a claim type.";
+    if (!form.claims.length) return "Please select at least one claim type.";
     const salary = Number(form.salary);
     if (form.salary === "" || !Number.isFinite(salary) || salary < 0) return "Please enter a valid annual salary.";
     const service = Number(form.service);
@@ -62,9 +68,9 @@ export default function Predictor() {
     try {
       const prep = await loadModel();
       const rtype = INDUSTRIES.find(([name]) => name === form.industry)[1];
-      const out = forecast(prep, { cat: form.claimType, rtype, salary: Number(form.salary), service: Number(form.service) }, categoryLabel);
+      const out = forecast(prep, { cats: form.claims, rtype, salary: Number(form.salary), service: Number(form.service) }, categoryLabel);
       if (!out) throw new Error("model not ready");
-      setResult({ ...out, cat: form.claimType, industry: form.industry, salary: Number(form.salary) });
+      setResult({ ...out, cats: form.claims, industry: form.industry, salary: Number(form.salary) });
       setStatus("done");
       setTimeout(() => document.getElementById("predictor-result")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } catch {
@@ -103,16 +109,30 @@ export default function Predictor() {
         <form onSubmit={onSubmit} noValidate className="mt-8 space-y-6 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
           <h2 className="font-serif text-2xl font-semibold text-slate-900">Tell us about your case</h2>
 
-          <Field id="claim-type" label="Claim type">
-            <Select value={form.claimType} onValueChange={set("claimType")}>
-              <SelectTrigger id="claim-type" data-testid={PREDICTOR.claimTypeSelect}>
-                <SelectValue placeholder="Select claim type" />
-              </SelectTrigger>
-              <SelectContent>
-                {CLAIM_TYPES.map(([label, slug]) => <SelectItem key={slug} value={slug}>{label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </Field>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-slate-800">Claim type</legend>
+            <p className="text-sm text-slate-500">Select all that apply (up to {MAX_CLAIMS}).</p>
+            <div className="grid gap-2 sm:grid-cols-2" data-testid={PREDICTOR.claimTypeSelect}>
+              {CLAIM_TYPES.map(([label, slug]) => {
+                const on = form.claims.includes(slug);
+                const full = !on && form.claims.length >= MAX_CLAIMS;
+                return (
+                  <label key={slug}
+                    className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors",
+                      on ? "border-green-800 bg-green-50 text-slate-900" : "border-slate-200 text-slate-700 hover:border-slate-400",
+                      full && "cursor-not-allowed opacity-50")}>
+                    <input type="checkbox" className="sr-only" checked={on} disabled={full}
+                      onChange={() => toggleClaim(slug)} data-testid={`${PREDICTOR.claimOption}-${slug}`} />
+                    <span className={cn("flex h-4 w-4 shrink-0 items-center justify-center rounded border",
+                      on ? "border-green-800 bg-green-800 text-white" : "border-slate-300 bg-white")}>
+                      {on && <Check className="h-3 w-3" />}
+                    </span>
+                    {label}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
 
           <div className="grid gap-6 sm:grid-cols-2">
             <Field id="salary" label="Annual salary (£)">
@@ -211,10 +231,49 @@ const Section = ({ title, children, testId }) => (
   </section>
 );
 
+const listLabel = (cats) => {
+  const names = cats.map((c) => categoryLabel(c));
+  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+};
+
+function HeadsTable({ heads, itemised, weekly }) {
+  return (
+    <div data-testid={PREDICTOR.resultHeads}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+            <th className="py-2 pr-3 font-medium">Head of loss</th>
+            <th className="py-2 pr-3 text-right font-medium">Awarded in</th>
+            <th className="py-2 pr-3 text-right font-medium">Median</th>
+            <th className="py-2 text-right font-medium">Middle half</th>
+          </tr>
+        </thead>
+        <tbody>
+          {heads.map((h) => (
+            <tr key={h.key} className={cn("border-b border-slate-100", h.key === "other" && "text-slate-500")}>
+              <td className="py-2 pr-3">{h.label}</td>
+              <td className="py-2 pr-3 text-right tabular-nums">{pct(h.share)}</td>
+              <td className="py-2 pr-3 text-right tabular-nums text-slate-900"
+                title={weekly ? `About ${Math.max(1, Math.round(h.p50 / weekly))} weeks of your gross pay` : undefined}>{gbp(h.p50)}</td>
+              <td className="py-2 text-right tabular-nums">{gbp(h.p25)} – {gbp(h.p75)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-2 text-xs text-slate-500">
+        From {nf.format(itemised)} awards whose judgment we could break down. "Awarded in" is the share of those awards that included
+        the head; amounts are for that head alone. Heads awarded in fewer than 3 cases are not shown.
+      </p>
+    </div>
+  );
+}
+
 function Result({ r }) {
-  const label = categoryLabel(r.cat);
-  const a = r.awards;
+  const label = listLabel(r.cats);
+  const several = r.cats.length > 1;
+  const a = r.awards.total;
   const weekly = r.salary > 0 ? r.salary / 52 : null;
+  const scope = several ? "decisions that included all of these claims" : "decisions that included this claim type";
   return (
     <div id="predictor-result" data-testid={PREDICTOR.result}
       className="mt-8 scroll-mt-24 space-y-6 rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
@@ -226,12 +285,12 @@ function Result({ r }) {
       <div data-testid={PREDICTOR.resultChance}>
         <div className="font-serif text-6xl font-semibold tracking-tight text-slate-900">{pct(r.p)}</div>
         <p className="mt-2 text-slate-700">
-          Estimated chance of winning at least part of the claim <strong>if it is decided at a hearing</strong>.
+          Estimated chance of winning at least part of the {several ? "claims" : "claim"} <strong>if {several ? "they are" : "it is"} decided at a hearing</strong>.
           Across all decided claims the figure is {pct(r.baseRate)}.
         </p>
         {r.factors.length > 0 && (
           <ul className="mt-3 space-y-1 text-sm text-slate-600">
-            {r.factors.slice(0, 3).map((f) => (
+            {r.factors.slice(0, 4).map((f) => (
               <li key={f.name} className="flex items-center gap-1.5">
                 {f.value > 0 ? <ArrowUp className="h-3.5 w-3.5 text-[#1757ac]" /> : <ArrowDown className="h-3.5 w-3.5 text-[#b52324]" />}
                 {f.label} {f.value > 0 ? "raises" : "lowers"} the estimate
@@ -244,20 +303,20 @@ function Result({ r }) {
       {r.notes.length > 0 && (
         <div data-testid={PREDICTOR.resultNotes} className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          <div>{r.notes.map((n) => <p key={n}>{n}</p>)}</div>
+          <div className="space-y-1">{r.notes.map((n) => <p key={n}>{n}</p>)}</div>
         </div>
       )}
 
-      <Section title={`How ${label.toLowerCase()} decisions ended`} testId={PREDICTOR.resultOutcomes}>
-        {r.outcomes.total > 0 ? (
+      <Section title={several ? "How decisions with these claims ended" : `How ${label.toLowerCase()} decisions ended`} testId={PREDICTOR.resultOutcomes}>
+        {r.outcomes.total >= 10 ? (
           <>
             <OutcomeBar outcomes={r.outcomes} />
             <p className="mt-3 text-xs text-slate-500">
-              {nf.format(r.outcomes.total)} published decisions since 2015 that include this claim type.
+              {nf.format(r.outcomes.total)} published {scope}, since 2015.
               Most claims settle through ACAS before a judgment is published, so these are not all claims.
             </p>
           </>
-        ) : <p className="text-sm text-slate-600">Not enough published decisions to show this yet.</p>}
+        ) : <p className="text-sm text-slate-600">Fewer than 10 published {scope}, so we can't show how they ended. Try fewer claim types.</p>}
       </Section>
 
       <Section title="Awards when the claimant won" testId={PREDICTOR.resultAwards}>
@@ -272,16 +331,26 @@ function Result({ r }) {
               ))}
             </div>
             <p className="mt-3 text-sm text-slate-700">
-              Half of the {nf.format(a.n)} awards found were between {gbp(a.p25)} and {gbp(a.p75)}.
+              Total awarded across every head of claim in the case. Half of the {nf.format(a.n)} awards in {scope} were between {gbp(a.p25)} and {gbp(a.p75)}.
               {weekly ? ` On your salary the median is about ${Math.max(1, Math.round(a.p50 / weekly))} weeks' gross pay.` : ""}
             </p>
           </>
-        ) : <p className="text-sm text-slate-600">Too few awards for this claim type to give a reliable range.</p>}
+        ) : <p className="text-sm text-slate-600">Too few awards in {scope} to give a reliable range.</p>}
       </Section>
 
-      <Link to={`/decisions?category=${r.cat}`} data-testid={PREDICTOR.similarLink}
+      <Section title="What the awards were for" testId={PREDICTOR.resultHeads}>
+        {r.awards.itemised >= 10 && r.awards.heads.length ? (
+          <HeadsTable heads={r.awards.heads} itemised={r.awards.itemised} weekly={weekly} />
+        ) : (
+          <p className="text-sm text-slate-600">
+            Not enough itemised awards yet. We are reading the head-by-head breakdown out of past judgments; check back soon.
+          </p>
+        )}
+      </Section>
+
+      <Link to={`/decisions?category=${r.cats.join(",")}`} data-testid={PREDICTOR.similarLink}
         className="inline-flex items-center gap-1 text-sm font-medium text-green-800 underline underline-offset-2 hover:text-green-900">
-        Read similar {label.toLowerCase()} decisions <ArrowUpRight className="h-4 w-4" />
+        Read similar decisions <ArrowUpRight className="h-4 w-4" />
       </Link>
 
       <details className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
@@ -290,8 +359,13 @@ function Result({ r }) {
           <p>
             Outcomes and awards are read automatically from the text of published judgments on GOV.UK, so some will be wrong.
             The chance is a statistical model fitted to {nf.format(r.evaluation ? r.evaluation.trainN + r.evaluation.testN : 0)} decided claims
-            using claim type, country, representation and the kind of employer.
+            using claim types, country, representation and the kind of employer.
             {r.evaluation && ` Tested on ${r.evaluation.testYears.join(" and ")} decisions it had not seen, it ranked winners above losers ${pct(r.evaluation.auc)} of the time.`}
+          </p>
+          <p>
+            Award totals cover everything ordered in the judgment: for example basic and compensatory awards, injury to feelings,
+            psychiatric injury, interest and uplifts. Costs and tribunal fees are not included. When remedy was decided at a separate
+            hearing, the award is in a later judgment.
           </p>
           <p>
             We assumed the claim is in England &amp; Wales, and averaged over whether you and your employer have a lawyer.

@@ -36,7 +36,7 @@ const CAVEATS = [
 function useAnalytics() {
   const [state, setState] = useState({ data: null, error: null });
   useEffect(() => {
-    api.get("/tribunal-decisions/analytics").then(({ data }) => setState({ data: data.awards ? { ...data, ...awardStats(data.awards, data.award_edges) } : data, error: null }))
+    api.get("/tribunal-decisions/analytics").then(({ data }) => setState({ data: data.awards ? { ...data, ...awardStats(data.awards, data.award_edges, data.combo_cats) } : data, error: null }))
       .catch(() => setState({ data: null, error: "Could not load the data. Please try again in a moment." }));
   }, []);
   return state;
