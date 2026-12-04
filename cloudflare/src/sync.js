@@ -1,104 +1,132 @@
-// Incremental, budget-aware sync from GOV.UK into D1.
+// Keeps D1 in step with GOV.UK, within the Workers Free limits (50 outbound requests and ~10ms CPU
+// per invocation, 100k D1 row writes per day per account).
 //
-// Each run (cron, every minute, or the "Update" button) does a small slice of work:
-//   1. details: fetch full text for up to DETAILS_PER_RUN pending recent decisions
-//      and add it to the search index;
-//   2. listing: new decisions since the last run (every 10 min), then one page of
-//      the backfill, newest month first, back to 2017;
-//   3. once a day, drop full text from the index for decisions older than FULLTEXT_DAYS;
-//   4. refresh the cached stats when due.
-// Writes are counted against DAILY_WRITE_BUDGET (D1 Free allows 100k rows/day per account).
+// Two schedules (wrangler.jsonc):
+//   daily  ("37 5 * * *"): list everything published on GOV.UK since the last run (the day's new
+//          decisions) and refresh the dashboard aggregates.
+//   tick   ("* * * * *"):  background work in small slices: download newly listed decisions,
+//          load the archive (every decision since 2015, for the dashboard) and back-fill the
+//          full-text index for the last FULLTEXT_DAYS. Once all of that is done a tick exits
+//          after one read, without writing anything.
+// Search does not wait for any of this: /api/tribunal-decisions queries GOV.UK's own index, which
+// always has every published decision.
 
 import { ensureSchema, getMeta, setMetaStmt, rowsWritten } from "./db.js";
 import { BASE_URL, PATH_PREFIX, slugId, slugFromLink, parseTitle, parseJudge, makeExcerpt, cleanText } from "./parse.js";
+import { FACT_SQL, factRow, factArgs } from "./facts.js";
+import { computeAnalytics } from "./analytics.js";
 
-const EARLIEST = "2017-01-01";
+export const CATEGORIES = ["age-discrimination", "agency-workers", "blacklisting-regulations", "breach-of-contract",
+  "central-arbitration-committee-cac", "certification-officer", "contract-of-employment", "disability-discrimination",
+  "employment-agencies-act-1973", "equal-pay-act", "european-material", "fixed-term-regulations", "flexible-working",
+  "harassment", "health-safety", "human-rights", "improvement-notice", "interim-relief", "jurisdictional-points",
+  "maternity-and-pregnancy-rights", "national-minimum-wage", "national-security", "notice-appeal",
+  "parental-and-maternity-leave", "part-time-workers", "pension", "practice-and-procedure-issues", "protective-award",
+  "public-interest-disclosure", "race-discrimination", "redundancy", "religion-or-belief-discrimination", "renumeration",
+  "reorganisation", "reserved-forces-act", "right-to-be-accompanied", "rights-on-insolvency", "sex-discrimination",
+  "sexual-orientation-discrimination-transexualism", "statutory-discipline-and-grievance-procedures", "tax",
+  "temporary-employment", "time-limits", "time-off", "time-to-train", "trade-union-membership", "trade-union-rights",
+  "transfer-of-undertakings", "unfair-dismissal", "unlawful-deduction-from-wages", "victimisation-discrimination",
+  "working-time-regulations", "written-pay-statement", "written-statements"];
+export const COUNTRIES = ["england-and-wales", "scotland"];
+
+export const ARCHIVE_FROM = "2015-01";
 const SEARCH_FIELDS = ["link", "title", "public_timestamp", "tribunal_decision_categories",
   "tribunal_decision_country", "tribunal_decision_decision_date"].join(",");
 const UA = "EMPLO-CaseLaw/1.0 (Cloudflare Worker)";
 const LOCK_MS = 90_000;
-const INCREMENTAL_EVERY_MS = 10 * 60_000;
 const MAX_BODY_CHARS = 400_000;
+const HOUR = 3_600_000;
 
 const int = (v, d) => (v === undefined || v === null || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
 export function config(env) {
   return {
     fulltextDays: int(env.FULLTEXT_DAYS, 365),
-    dailyWriteBudget: int(env.DAILY_WRITE_BUDGET, 60000),
+    dailyWriteBudget: int(env.DAILY_WRITE_BUDGET, 90000),
     listPageSize: Math.max(10, Math.min(1000, int(env.LIST_PAGE_SIZE, 250))),
-    detailsPerRun: Math.max(0, Math.min(200, int(env.DETAILS_PER_RUN, 10))),
-    timeBudgetMs: int(env.RUN_TIME_BUDGET_MS, 20000),
+    detailsPerRun: Math.max(0, Math.min(500, int(env.DETAILS_PER_RUN, 40))),
+    fetchBudget: Math.max(5, int(env.FETCH_BUDGET, 45)),
   };
 }
 
 const isoDay = (d = new Date()) => d.toISOString().slice(0, 10);
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return isoDay(d); };
 const monthStart = (iso) => `${iso.slice(0, 7)}-01`;
+export function addMonths(ym, n) {
+  const [y, m] = ym.split("-").map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+}
+export const monthEnd = (ym) => addDays(`${addMonths(ym, 1)}-01`, -1);
 export const cutoffDate = (cfg) => (cfg.fulltextDays > 0 ? addDays(isoDay(), -cfg.fulltextDays) : "0000-00-00");
 
-async function getJson(url, { timeoutMs = 15000, tries = 3 } = {}) {
+/** Outbound requests left in this invocation (the free plan allows 50). */
+export class Budget {
+  constructor(n) { this.left = n; }
+  take() { if (this.left <= 0) throw new Error("request budget used up"); this.left -= 1; }
+}
+
+export async function getJson(url, budget, { timeoutMs = 15000, tries = 2 } = {}) {
   let last;
   for (let i = 0; i < tries; i += 1) {
+    budget.take();
     try {
       const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
       if (r.status === 404 || r.status === 410) return null;
       if (r.ok && (r.headers.get("content-type") || "").includes("json")) return await r.json();
-      last = new Error(`HTTP ${r.status} for ${url}`);
+      last = new Error(`HTTP ${r.status}`);
       if (r.status < 500 && r.status !== 429) throw last;
     } catch (e) {
       last = e;
-      if (String(e).includes("HTTP 4")) throw e;
+      if (/HTTP 4|budget/.test(String(e))) throw e;
     }
-    await new Promise((res) => setTimeout(res, 500 * 2 ** i));
+    if (budget.left <= 0) break;
+    await new Promise((res) => setTimeout(res, 400 * 2 ** i));
   }
   throw last;
 }
 
-export function searchUrl(from, to, start, count, order = "public_timestamp") {
-  const p = new URLSearchParams({
-    filter_format: "employment_tribunal_decision",
-    filter_public_timestamp: `from:${from},to:${to}`,
-    order, count: String(count), start: String(start), fields: SEARCH_FIELDS,
-  });
+export function searchUrl({ published, decided, start = 0, count = 250, order = "public_timestamp", extra = {} }) {
+  const p = new URLSearchParams({ filter_format: "employment_tribunal_decision", order, count: String(count), start: String(start), fields: SEARCH_FIELDS, ...extra });
+  if (published) p.set("filter_public_timestamp", `from:${published[0]},to:${published[1]}`);
+  if (decided) p.set("filter_tribunal_decision_decision_date", `from:${decided[0]},to:${decided[1]}`);
   return `${BASE_URL}/api/search.json?${p}`;
 }
 
 export const contentUrl = (slug) => `${BASE_URL}/api/content${PATH_PREFIX}${slug}`;
 
-function listingRow(r, cutoff) {
+export function listingRow(r) {
   const link = r.link || r._id || "";
   const slug = slugFromLink(link);
   const title = r.title || "";
   const t = parseTitle(title);
-  const decisionDate = r.tribunal_decision_decision_date || "";
   return {
     id: slugId(slug), slug, title, claimant: t.claimant, respondent: t.respondent,
     caseNumbers: t.caseNumbers.join(" "),
     categories: (r.tribunal_decision_categories || []).join(","),
     cats: r.tribunal_decision_categories || [],
     country: r.tribunal_decision_country || null,
-    decisionDate, publicTimestamp: r.public_timestamp || null,
-    state: decisionDate >= cutoff ? 0 : 2,
+    decisionDate: r.tribunal_decision_decision_date || "",
+    publicTimestamp: r.public_timestamp || null,
   };
 }
 
 const UPSERT_SQL = `INSERT INTO decisions
   (id, slug, title, claimant, respondent, case_numbers, categories, country, decision_date, public_timestamp, detail_state)
-  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)
   ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title, claimant = excluded.claimant,
     respondent = excluded.respondent, case_numbers = excluded.case_numbers, categories = excluded.categories,
     country = excluded.country, decision_date = excluded.decision_date, public_timestamp = excluded.public_timestamp,
-    detail_state = excluded.detail_state, attempts = 0, has_text = 0, version = decisions.version + 1
+    detail_state = 0, attempts = 0, has_text = 0, version = decisions.version + 1
   WHERE decisions.public_timestamp IS NOT excluded.public_timestamp
   RETURNING id, version`;
 
-/** Upsert one Search API page. Returns { listed, new, changed, writes, maxTs }. */
-export async function upsertListing(db, results, cutoff) {
-  const rows = results.filter((r) => r.link || r._id).map((r) => listingRow(r, cutoff));
+/** Upsert one Search API page into `decisions`. Returns { listed, new, changed, writes, maxTs }. */
+export async function upsertListing(db, results) {
+  const rows = results.filter((r) => r.link || r._id).map(listingRow);
   if (!rows.length) return { listed: 0, new: 0, changed: 0, writes: 0, maxTs: null };
   const res = await db.batch(rows.map((x) => db.prepare(UPSERT_SQL).bind(
-    x.id, x.slug, x.title, x.claimant, x.respondent, x.caseNumbers, x.categories, x.country, x.decisionDate,
-    x.publicTimestamp, x.state)));
+    x.id, x.slug, x.title, x.claimant, x.respondent, x.caseNumbers, x.categories, x.country, x.decisionDate, x.publicTimestamp)));
   let writes = rowsWritten(res);
   const follow = [];
   let created = 0;
@@ -106,7 +134,6 @@ export async function upsertListing(db, results, cutoff) {
   rows.forEach((x, i) => {
     const ret = res[i].results && res[i].results[0];
     if (!ret) return; // unchanged
-    // version 0 = fresh insert; >0 = republished, so clear its old categories and index entry.
     if (ret.version > 0) {
       changed += 1;
       follow.push(db.prepare("DELETE FROM decision_categories WHERE id = ?1").bind(x.id));
@@ -118,8 +145,7 @@ export async function upsertListing(db, results, cutoff) {
       follow.push(db.prepare("INSERT OR IGNORE INTO decision_categories(category, decision_date, id) VALUES (?1, ?2, ?3)")
         .bind(c, x.decisionDate, x.id));
     }
-    // Every decision is searchable by title (parties, case numbers) straight away; for recent
-    // ones the detail step later replaces this entry with title + full text.
+    // Searchable by title straight away; the detail step adds the full text.
     follow.push(db.prepare("INSERT INTO decisions_fts(rowid, title, body, judge) VALUES (?1, ?2, '', '')").bind(x.id, x.title));
   });
   if (follow.length) writes += rowsWritten(await db.batch(follow));
@@ -127,7 +153,7 @@ export async function upsertListing(db, results, cutoff) {
   return { listed: rows.length, new: created, changed, writes, maxTs: maxTs || null };
 }
 
-async function mapLimit(items, limit, fn) {
+export async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -136,26 +162,27 @@ async function mapLimit(items, limit, fn) {
   return out;
 }
 
-/** Fetch full text for pending decisions and index it. */
-export async function detailStep(db, cfg, limit) {
+const factStmt = (db, r) => db.prepare(FACT_SQL).bind(...factArgs(r));
+
+/** Download listed decisions: index their text (if recent), extract facts, store a summary. */
+export async function detailStep(db, cfg, budget) {
   const cutoff = cutoffDate(cfg);
-  const { results: pending } = await db.prepare(
-    "SELECT id, slug, title, decision_date, attempts FROM decisions WHERE detail_state = 0 ORDER BY public_timestamp DESC LIMIT ?1",
-  ).bind(limit).all();
   const stats = { fetched: 0, gone: 0, failed: 0, writes: 0 };
+  const limit = Math.min(cfg.detailsPerRun, budget.left - 2);
+  if (limit <= 0) return stats;
+  const { results: pending } = await db.prepare(
+    "SELECT id, slug, title, decision_date, country, categories, attempts FROM decisions WHERE detail_state = 0 ORDER BY public_timestamp DESC LIMIT ?1",
+  ).bind(limit).all();
   if (!pending.length) return stats;
-  const fetched = await mapLimit(pending, 5, async (p) => {
-    try { return { p, content: await getJson(contentUrl(p.slug), { tries: 2 }) }; } catch (e) { return { p, error: String(e) }; }
+  const fetched = await mapLimit(pending, 6, async (p) => {
+    try { return { p, content: await getJson(contentUrl(p.slug), budget, { tries: 1 }) }; } catch (e) { return { p, error: String(e) }; }
   });
   const now = new Date().toISOString();
   const stmts = [];
   for (const { p, content, error } of fetched) {
-    stmts.push(db.prepare("DELETE FROM decisions_fts WHERE rowid = ?1").bind(p.id));
     if (error) {
       const attempts = p.attempts + 1;
-      const giveUp = attempts >= 3;
-      stmts.push(db.prepare("UPDATE decisions SET attempts = ?2, detail_state = ?3 WHERE id = ?1").bind(p.id, attempts, giveUp ? 4 : 0));
-      stmts.push(db.prepare("INSERT INTO decisions_fts(rowid, title, body, judge) VALUES (?1, ?2, '', '')").bind(p.id, p.title));
+      stmts.push(db.prepare("UPDATE decisions SET attempts = ?2, detail_state = ?3 WHERE id = ?1").bind(p.id, attempts, attempts >= 3 ? 4 : 0));
       stats.failed += 1;
       continue;
     }
@@ -165,16 +192,77 @@ export async function detailStep(db, cfg, limit) {
       continue;
     }
     const text = cleanText(content.details?.metadata?.hidden_indexable_content);
-    const judge = parseJudge(text);
-    const indexBody = text && (p.decision_date || "") >= cutoff;
-    stmts.push(db.prepare("UPDATE decisions SET judge = ?2, excerpt = ?3, has_text = ?4, detail_state = ?5, fetched_at = ?6, attempts = 0 WHERE id = ?1")
-      .bind(p.id, judge, makeExcerpt(text), indexBody ? 1 : 0, indexBody ? 1 : 2, now));
+    const fact = factRow({ ...p, cats: (p.categories || "").split(",").filter(Boolean) }, content, text);
+    const indexBody = !!text && (p.decision_date || "") >= cutoff;
+    stmts.push(db.prepare("UPDATE decisions SET judge = ?2, excerpt = ?3, summary = ?4, has_text = ?5, detail_state = ?6, fetched_at = ?7, attempts = 0 WHERE id = ?1")
+      .bind(p.id, fact.judge, makeExcerpt(text), fact.summary, indexBody ? 1 : 0, indexBody ? 1 : 2, now));
+    stmts.push(db.prepare("DELETE FROM decisions_fts WHERE rowid = ?1").bind(p.id));
     stmts.push(db.prepare("INSERT INTO decisions_fts(rowid, title, body, judge) VALUES (?1, ?2, ?3, ?4)")
-      .bind(p.id, content.title || p.title, indexBody ? text.slice(0, MAX_BODY_CHARS) : "", judge || ""));
+      .bind(p.id, content.title || p.title, indexBody ? text.slice(0, MAX_BODY_CHARS) : "", fact.judge || ""));
+    stmts.push(factStmt(db, fact));
     stats.fetched += 1;
   }
-  stats.writes = rowsWritten(await db.batch(stmts));
+  if (stmts.length) stats.writes = rowsWritten(await db.batch(stmts));
   return stats;
+}
+
+/**
+ * Archive loader: one page of one month (by decision date), newest month first, down to ARCHIVE_FROM.
+ * Months listed in meta.archive_skip were loaded by scripts/load_archive.mjs and are skipped.
+ */
+export async function archiveStep(db, cfg, budget, archive, skip) {
+  const out = { loaded: 0, writes: 0 };
+  while (!archive.done && skip.includes(archive.month)) archive = nextMonth(archive);
+  if (archive.done || budget.left < 4) return { archive, ...out };
+  const ym = archive.month;
+  const count = Math.min(cfg.detailsPerRun, budget.left - 2);
+  const page = await getJson(searchUrl({ decided: [`${ym}-01`, monthEnd(ym)], start: archive.start, count }), budget);
+  const results = (page && page.results) || [];
+  const rows = results.filter((r) => r.link || r._id).map(listingRow);
+  const fetched = await mapLimit(rows, 6, async (x) => {
+    try { return { x, content: await getJson(contentUrl(x.slug), budget, { tries: 1 }) }; } catch (e) { return { x, error: true }; }
+  });
+  const stmts = [];
+  const failed = [];
+  for (const { x, content, error } of fetched) {
+    if (content === null) continue; // withdrawn from GOV.UK
+    const base = { id: x.id, slug: x.slug, title: x.title, decision_date: x.decisionDate, country: x.country, cats: x.cats };
+    const text = content ? cleanText(content.details?.metadata?.hidden_indexable_content) : "";
+    stmts.push(factStmt(db, factRow(base, error ? null : content, text)));
+    if (error) failed.push(x.slug);
+  }
+  if (stmts.length) out.writes = rowsWritten(await db.batch(stmts));
+  out.loaded = stmts.length - failed.length;
+  archive = { ...archive, loaded: (archive.loaded || 0) + out.loaded, failed: [...(archive.failed || []), ...failed].slice(-1000) };
+  const total = page ? page.total : 0;
+  if (!results.length || archive.start + results.length >= total) archive = nextMonth(archive);
+  else archive.start += results.length;
+  return { archive, ...out };
+}
+
+function nextMonth(a) {
+  const prev = addMonths(a.month, -1);
+  return prev < ARCHIVE_FROM ? { ...a, month: ARCHIVE_FROM, start: 0, done: true } : { ...a, month: prev, start: 0 };
+}
+
+/** Retry archive rows whose text could not be fetched. */
+async function repairStep(db, budget, archive) {
+  const slugs = (archive.failed || []).slice(0, Math.max(0, budget.left - 2));
+  if (!slugs.length) return { archive, writes: 0 };
+  const fetched = await mapLimit(slugs, 6, async (slug) => {
+    try { return { slug, content: await getJson(contentUrl(slug), budget, { tries: 1 }) }; } catch { return { slug, error: true }; }
+  });
+  const stmts = [];
+  const still = [];
+  for (const { slug, content, error } of fetched) {
+    if (error) { still.push(slug); continue; }
+    if (content === null) { stmts.push(db.prepare("DELETE FROM facts WHERE id = ?1").bind(slugId(slug))); continue; }
+    const text = cleanText(content.details?.metadata?.hidden_indexable_content);
+    stmts.push(factStmt(db, factRow({ id: slugId(slug), slug }, content, text)));
+  }
+  const writes = stmts.length ? rowsWritten(await db.batch(stmts)) : 0;
+  const rest = (archive.failed || []).slice(slugs.length);
+  return { archive: { ...archive, failed: [...rest, ...still.slice(0, 50)] }, writes };
 }
 
 /** Drop full text from the index for decisions that have aged past FULLTEXT_DAYS. */
@@ -194,119 +282,176 @@ export async function pruneStep(db, cfg) {
   return { pruned: results.length, writes: rowsWritten(await db.batch(stmts)) };
 }
 
-export async function computeStats(db, cfg) {
-  const [byCountry, byCat] = await db.batch([
-    db.prepare(`SELECT country, count(*) AS n, sum(has_text) AS t, sum(detail_state = 0) AS p FROM decisions GROUP BY country`),
-    db.prepare(`SELECT category, count(*) AS n FROM decision_categories GROUP BY category ORDER BY n DESC`),
-  ]);
-  const s = { total: 0, with_text: 0, pending_details: 0, by_country: {}, by_category: [] };
-  for (const r of byCountry.results) {
-    s.total += r.n; s.with_text += r.t || 0; s.pending_details += r.p || 0;
-    if (r.country) s.by_country[r.country] = r.n;
+const COUNT_ITEMS = ["total", ...COUNTRIES.map((c) => `country:${c}`), ...CATEGORIES.map((c) => `category:${c}`)];
+/** GOV.UK totals (all decisions, per jurisdiction, per claim type), a few requests per run, refreshed daily. */
+async function countsStep(budget, counts, maxRequests) {
+  const c = counts && counts.items ? { ...counts, items: { ...counts.items } } : { items: {}, next: 0, at: null };
+  if (c.next >= COUNT_ITEMS.length) {
+    if (c.at && Date.now() - Date.parse(c.at) < 20 * HOUR) return c;
+    c.next = 0;
   }
-  s.by_category = byCat.results.map((r) => ({ category: r.category, count: r.n }));
-  s.fulltext_days = cfg.fulltextDays;
-  s.computed_at = new Date().toISOString();
-  return s;
+  const todo = COUNT_ITEMS.slice(c.next, c.next + Math.max(0, Math.min(maxRequests, budget.left - 1)));
+  await mapLimit(todo, 6, async (item) => {
+    const [kind, value] = item.split(":");
+    const extra = kind === "country" ? { filter_tribunal_decision_country: value }
+      : kind === "category" ? { filter_tribunal_decision_categories: value } : {};
+    try {
+      const r = await getJson(searchUrl({ count: 0, extra }), budget, { tries: 1 });
+      if (r) c.items[item] = r.total;
+    } catch { /* retried next time round */ }
+  });
+  c.next += todo.length;
+  if (c.next >= COUNT_ITEMS.length) c.at = new Date().toISOString();
+  return c;
 }
 
-/** Run one slice of the sync. Safe to call concurrently (a lock in meta serialises runs). */
-export async function runSync(env, trigger = "cron") {
+export async function computeStats(db, cfg, meta) {
+  const counts = (meta.counts && meta.counts.items) || {};
+  const r = (await db.prepare("SELECT count(*) AS n, sum(has_text) AS t, sum(detail_state = 0) AS p FROM decisions").first()) || {};
+  const by_country = {};
+  for (const c of COUNTRIES) if (counts[`country:${c}`] != null) by_country[c] = counts[`country:${c}`];
+  const by_category = CATEGORIES.filter((c) => counts[`category:${c}`] > 0)
+    .map((c) => ({ category: c, count: counts[`category:${c}`] })).sort((a, b) => b.count - a.count);
+  const archive = meta.archive || {};
+  return {
+    total: counts.total || r.n || 0, by_country, by_category,
+    recent: r.n || 0, with_text: r.t || 0, pending_details: r.p || 0,
+    archive: { loaded: archive.loaded || 0, done: !!archive.done, month: archive.month || null },
+    fulltext_days: cfg.fulltextDays, computed_at: new Date().toISOString(),
+  };
+}
+
+/** Is there anything for a tick to do? (Cheap reads; a tick that finds nothing writes nothing.) */
+async function tickIsIdle(db, meta) {
+  const cursorDone = meta.cursor && meta.cursor.done;
+  const archiveDone = meta.archive && meta.archive.done && !(meta.archive.failed || []).length;
+  const countsFresh = meta.counts && meta.counts.at && Date.now() - Date.parse(meta.counts.at) < 24 * HOUR;
+  if (!cursorDone || !archiveDone || !countsFresh) return false;
+  const p = await db.prepare("SELECT 1 AS x FROM decisions WHERE detail_state = 0 LIMIT 1").first();
+  return !p;
+}
+
+/** Run one slice of the sync. trigger: "daily", "tick" or "manual" (the Update button). */
+export async function runSync(env, trigger = "tick") {
   const db = env.DB;
   const cfg = config(env);
   await ensureSchema(db);
   const meta = await getMeta(db);
   const now = Date.now();
   if (meta.lock_until && meta.lock_until > now) return { skipped: "locked" };
+  if (trigger === "tick" && await tickIsIdle(db, meta)) return { skipped: "idle" };
   await setMetaStmt(db, "lock_until", now + LOCK_MS).run();
 
-  const started = new Date().toISOString();
+  const budget = new Budget(cfg.fetchBudget);
   const day = isoDay();
   let writes = meta.writes_day === day ? meta.writes_count || 0 : 0;
-  const budgetLeft = () => (cfg.dailyWriteBudget > 0 ? cfg.dailyWriteBudget - writes : Infinity);
-  const timeLeft = () => cfg.timeBudgetMs - (Date.now() - now);
+  // Writes made today by scripts/load_archive.mjs count against the same account-wide limit.
+  const external = meta.external_writes && meta.external_writes.day === day ? meta.external_writes.n || 0 : 0;
+  const budgetLeft = () => (cfg.dailyWriteBudget > 0 ? cfg.dailyWriteBudget - writes - external : Infinity);
   const cutoff = cutoffDate(cfg);
-  const run = { trigger, started_at: started, listed: 0, new: 0, changed: 0, fetched: 0, gone: 0, failed: 0, pruned: 0 };
+  const run = { trigger, started_at: new Date().toISOString(), listed: 0, new: 0, changed: 0, fetched: 0, gone: 0, failed: 0, archived: 0, pruned: 0 };
   const save = [];
   let cursor = meta.cursor || { window_end: day, start: 0, done: false };
-  let incr = meta.incremental || { from: addDays(day, -1), start: 0, at: 0, max_ts: null };
+  let incr = meta.incremental || { from: addDays(day, -2), start: 0, at: 0, max_ts: null };
+  let archive = meta.archive || { month: cutoff.slice(0, 7), start: 0, done: false, loaded: 0, failed: [] };
+  let counts = meta.counts || null;
   let stats = meta.stats;
   let error = null;
-  let progress = null;
+  const daily = trigger === "daily" || trigger === "manual";
 
   try {
-    // 1. full text for recent pending decisions
-    if (cfg.detailsPerRun && budgetLeft() > cfg.detailsPerRun * 40) {
-      progress = { phase: "detail" };
-      const d = await detailStep(db, cfg, cfg.detailsPerRun);
-      writes += d.writes; run.fetched += d.fetched; run.gone += d.gone; run.failed += d.failed;
-    }
-
-    // 2a. incremental listing of newly published decisions
-    const pageCost = cfg.listPageSize * 8;
-    if (now - (incr.at || 0) > INCREMENTAL_EVERY_MS && budgetLeft() > pageCost && timeLeft() > 5000) {
-      progress = { phase: "list", window: `${incr.from}..${day}` };
-      const page = await getJson(searchUrl(incr.from, day, incr.start, cfg.listPageSize));
-      const u = await upsertListing(db, page ? page.results : [], cutoff);
-      writes += u.writes; run.listed += u.listed; run.new += u.new; run.changed += u.changed;
-      if (u.maxTs && (!incr.max_ts || u.maxTs > incr.max_ts)) incr.max_ts = u.maxTs;
-      const total = page ? page.total : 0;
-      if (incr.start + cfg.listPageSize >= total) {
-        const lastDay = (incr.max_ts || `${day}T`).slice(0, 10);
-        incr = { from: addDays(lastDay, -1), start: 0, at: now, max_ts: incr.max_ts };
-      } else {
+    // 1. the day's new decisions (daily run, or the Update button)
+    if (daily && budgetLeft() > 5000) {
+      for (let pages = 0; pages < 4 && budget.left > 4; pages += 1) {
+        const page = await getJson(searchUrl({ published: [incr.from, day], start: incr.start, count: cfg.listPageSize }), budget);
+        const u = await upsertListing(db, page ? page.results : []);
+        writes += u.writes; run.listed += u.listed; run.new += u.new; run.changed += u.changed;
+        if (u.maxTs && (!incr.max_ts || u.maxTs > incr.max_ts)) incr.max_ts = u.maxTs;
+        if (incr.start + cfg.listPageSize >= (page ? page.total : 0)) {
+          incr = { from: addDays((incr.max_ts || `${day}T`).slice(0, 10), -1), start: 0, at: now, max_ts: incr.max_ts };
+          break;
+        }
         incr.start += cfg.listPageSize;
       }
     }
 
-    // 2b. backfill: one page, newest month first
-    if (!cursor.done && budgetLeft() > pageCost && timeLeft() > 5000) {
-      const from = monthStart(cursor.window_end) < EARLIEST ? EARLIEST : monthStart(cursor.window_end);
-      progress = { phase: "list", window: `${from}..${cursor.window_end}` };
-      const page = await getJson(searchUrl(from, cursor.window_end, cursor.start, cfg.listPageSize));
-      const u = await upsertListing(db, page ? page.results : [], cutoff);
+    // 2. GOV.UK totals for the search page (spread over runs, refreshed daily)
+    counts = await countsStep(budget, counts, daily ? 10 : 12);
+
+    // 3. download listed decisions (text index, summary, facts)
+    if (budgetLeft() > cfg.detailsPerRun * 12) {
+      const d = await detailStep(db, cfg, budget);
+      writes += d.writes; run.fetched += d.fetched; run.gone += d.gone; run.failed += d.failed;
+    }
+
+    // 4. back-fill the recent full-text index (by publication date, down to the cutoff)
+    if (!cursor.done && budget.left > 2 && budgetLeft() > cfg.listPageSize * 8) {
+      const from = monthStart(cursor.window_end) < cutoff ? cutoff : monthStart(cursor.window_end);
+      const page = await getJson(searchUrl({ published: [from, cursor.window_end], start: cursor.start, count: cfg.listPageSize }), budget);
+      const u = await upsertListing(db, page ? page.results : []);
       writes += u.writes; run.listed += u.listed; run.new += u.new; run.changed += u.changed;
-      const total = page ? page.total : 0;
-      if (cursor.start + cfg.listPageSize >= total) {
+      if (cursor.start + cfg.listPageSize >= (page ? page.total : 0)) {
         const prev = addDays(from, -1);
-        cursor = prev < EARLIEST ? { window_end: EARLIEST, start: 0, done: true } : { window_end: prev, start: 0, done: false };
+        cursor = prev < cutoff ? { window_end: cutoff, start: 0, done: true } : { window_end: prev, start: 0, done: false };
       } else {
         cursor.start += cfg.listPageSize;
       }
     }
 
-    // 3. daily prune of aged full text
-    if (meta.pruned_day !== day && budgetLeft() > 1000 && timeLeft() > 3000) {
+    // 5. the archive, for the dashboard
+    if ((archive.failed || []).length && budget.left > 4 && budgetLeft() > 1000) {
+      const r = await repairStep(db, budget, archive);
+      archive = r.archive; writes += r.writes;
+    }
+    if (!archive.done && budget.left > 4 && budgetLeft() > cfg.detailsPerRun * 3) {
+      const a = await archiveStep(db, cfg, budget, archive, meta.archive_skip || []);
+      if (a.archive.done && !archive.done) run.archive_finished = true;
+      archive = a.archive; writes += a.writes; run.archived = a.loaded;
+    }
+
+    // 6. daily prune of aged full text
+    if (meta.pruned_day !== day && budgetLeft() > 1000) {
       const p = await pruneStep(db, cfg);
       writes += p.writes; run.pruned = p.pruned;
       if (p.pruned < 200) save.push(setMetaStmt(db, "pruned_day", day));
     }
 
-    // 4. stats: refresh more often while the dataset is small (cost scales with size)
-    const total = (stats && stats.total) || 0;
-    const everyMs = Math.max(3, total / 300) * 60_000;
-    if (!stats || now - Date.parse(stats.computed_at || 0) > everyMs || trigger === "manual") {
-      stats = await computeStats(db, cfg);
+    // 7. dashboard aggregates: with the whole archive one recompute reads ~1M rows (the free plan
+    //    allows 5M a day), so only on the daily run and when the archive finishes loading
+    const anAge = now - (meta.analytics_at || 0);
+    if (anAge > HOUR && (trigger === "daily" || run.archive_finished || anAge > 26 * HOUR)) {
+      const a = await computeAnalytics(db);
+      run.analytics_ms = a.ms;
+      save.push(setMetaStmt(db, "analytics_at", now));
+      writes += 100;
+    }
+
+    // 8. stats for the search page
+    const statsAge = now - Date.parse((stats && stats.computed_at) || 0);
+    if (!stats || daily || statsAge > 30 * 60_000) {
+      stats = await computeStats(db, cfg, { ...meta, counts, archive });
       save.push(setMetaStmt(db, "stats", stats));
     }
   } catch (e) {
-    error = String(e && e.stack ? e.message : e);
+    error = String(e && e.message ? e.message : e);
   }
 
   run.finished_at = new Date().toISOString();
   run.writes_today = writes;
+  run.requests = cfg.fetchBudget - budget.left;
   run.budget_exhausted = budgetLeft() <= 0 || undefined;
-  run.backfill = cursor;
   save.push(
     setMetaStmt(db, "cursor", cursor),
     setMetaStmt(db, "incremental", incr),
+    setMetaStmt(db, "archive", archive),
+    setMetaStmt(db, "counts", counts),
     setMetaStmt(db, "writes_day", day),
-    setMetaStmt(db, "writes_count", writes),
+    setMetaStmt(db, "writes_count", writes + 12),
     setMetaStmt(db, "last_run", run),
     setMetaStmt(db, "last_error", error),
-    setMetaStmt(db, "progress", progress && { ...progress, remaining: stats ? stats.pending_details : null }),
     setMetaStmt(db, "lock_until", 0),
   );
+  if (daily) save.push(setMetaStmt(db, "last_daily", run));
   await db.batch(save);
   return { ...run, error };
 }

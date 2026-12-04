@@ -2,22 +2,36 @@ import schemaSql from "../schema.sql";
 
 let schemaReady = null;
 
-/** Apply the schema once per isolate (every statement is IF NOT EXISTS). */
-export function ensureSchema(db) {
-  if (!schemaReady) {
-    const stmts = schemaSql
-      .replace(/--.*$/gm, "")
-      .split(/;\s*(?:\n|$)/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => db.prepare(s));
-    schemaReady = db.batch(stmts).catch((e) => { schemaReady = null; throw e; });
+// Columns added after the first deploy (SQLite has no ADD COLUMN IF NOT EXISTS).
+const COLUMNS = [["decisions", "summary", "TEXT"]];
+
+async function migrate(db) {
+  const stmts = schemaSql
+    .replace(/--.*$/gm, "")
+    .split(/;\s*(?:\n|$)/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => db.prepare(s));
+  await db.batch(stmts);
+  for (const [table, col, type] of COLUMNS) {
+    const { results } = await db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all();
+    if (!results.some((r) => r.name === col)) {
+      await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`).run();
+      // Decisions fetched before the column existed are fetched again so they get a summary and facts.
+      if (table === "decisions") await db.prepare("UPDATE decisions SET detail_state = 0, attempts = 0 WHERE detail_state IN (1, 2)").run();
+    }
   }
+}
+
+/** Apply the schema once per isolate. */
+export function ensureSchema(db) {
+  if (!schemaReady) schemaReady = migrate(db).catch((e) => { schemaReady = null; throw e; });
   return schemaReady;
 }
 
+/** Small state values (analytics blobs, keys "an_*" and "cube_*", are read separately as raw JSON). */
 export async function getMeta(db) {
-  const { results } = await db.prepare("SELECT key, value FROM meta").all();
+  const { results } = await db.prepare("SELECT key, value FROM meta WHERE key NOT LIKE 'an\\_%' ESCAPE '\\' AND key NOT LIKE 'cube\\_%' ESCAPE '\\'").all();
   const out = {};
   for (const r of results) {
     try { out[r.key] = JSON.parse(r.value); } catch { out[r.key] = r.value; }

@@ -21,16 +21,18 @@
     { "binding": "DB", "database_name": "emplo-case-law", "database_id": "6a849f4e-e24d-4ed7-9917-9e9464e6788f" }
   ],
 
-  // One small sync slice every minute (see src/sync.js).
-  "triggers": { "crons": ["* * * * *"] },
+  // 05:37 UTC daily: the day's new decisions. Every minute: background loading in small slices
+  // (the free plan allows 50 outbound requests per run); it exits without writing once loading is done.
+  "triggers": { "crons": ["37 5 * * *", "* * * * *"] },
 
-  // Workers Free defaults. On Workers Paid: FULLTEXT_DAYS "0" (index everything),
-  // DAILY_WRITE_BUDGET "0" (no cap), LIST_PAGE_SIZE "1000", DETAILS_PER_RUN "100".
+  // Workers Free defaults. On Workers Paid: DAILY_WRITE_BUDGET "0" (no cap), DETAILS_PER_RUN "400",
+  // FETCH_BUDGET "900" (the archive then loads in a few hours instead of days).
   "vars": {
     "FULLTEXT_DAYS": "365",
-    "DAILY_WRITE_BUDGET": "60000",
+    "DAILY_WRITE_BUDGET": "90000",
     "LIST_PAGE_SIZE": "250",
-    "DETAILS_PER_RUN": "10"
+    "DETAILS_PER_RUN": "40",
+    "FETCH_BUDGET": "45"
   },
 
   "observability": { "enabled": true }

@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import {
   categoryLabel, countryLabel, formatDate, nf, queryTerms, termsRegex, splitHits, timeAgo, COUNTRIES,
 } from "@/lib/tribunal";
+import { OUTCOME_COLORS, OUTCOME_LABELS, gbp } from "@/lib/insights";
 
 const PAGE_SIZE = 20;
 const DATE_PRESETS = [
@@ -85,6 +86,16 @@ function ResultCard({ d, re, q, onCategory }) {
         </Link>
       </h3>
 
+      {(d.outcome || d.award) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2" data-testid={`card-outcome-${d.slug}`}>
+          {d.outcome && (
+            <span className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+              <span className="inline-block h-2 w-2 rounded-sm" style={{ background: OUTCOME_COLORS[d.outcome] }} />{OUTCOME_LABELS[d.outcome] || d.outcome}
+            </span>
+          )}
+          {d.award && <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[11px] font-semibold text-white">{gbp(d.award)} awarded</span>}
+        </div>
+      )}
       {d.snippet && (
         <p className="mt-2 text-sm leading-relaxed text-slate-600"><Highlight text={d.snippet} re={re} /></p>
       )}
@@ -169,16 +180,16 @@ function SyncPanel({ stats, onSynced }) {
 
   const running = status?.running;
   const p = status?.progress;
-  const last = stats?.state?.last_run?.finished_at;
-  let line = last ? `Updated ${timeAgo(last)}` : "Not synced yet";
+  const last = stats?.state?.last_daily?.finished_at || stats?.state?.last_run?.finished_at;
+  let line = last ? `New decisions checked ${timeAgo(last)}` : "Updated every morning";
   if (running) {
     line = p?.phase === "detail" ? (p.done != null ? `Downloading decisions ${nf.format(p.done || 0)} / ${nf.format(p.remaining || 0)}` : "Downloading full text…")
       : p?.phase === "list" ? `Listing ${p.window}…` : "Starting…";
   }
   const pct = running && p?.phase === "detail" && p.remaining && p.done != null ? Math.min(100, Math.round((p.done / p.remaining) * 100)) : null;
-  const backfill = stats?.state?.backfill;
-  const backfillLine = backfill && !backfill.done && backfill.window_end
-    ? `Back-filling: reached ${formatDate(backfill.window_end, { month: "short", year: "numeric" })}, going back to 2017.` : null;
+  const archive = stats?.archive;
+  const backfillLine = archive && !archive.done
+    ? `Reading the archive for the data dashboard: ${nf.format(archive.loaded || 0)} older decisions so far.` : null;
 
   return (
     <div className="w-full rounded-lg border border-slate-200 bg-white p-4 sm:w-72" data-testid="sync-panel">
@@ -196,7 +207,7 @@ function SyncPanel({ stats, onSynced }) {
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-green-800 transition-[width] duration-500" style={{ width: `${pct}%` }} /></div>
       )}
       {stats && stats.pending_details > 0 && !running && (
-        <div className="mt-2 text-xs text-slate-500">{nf.format(stats.pending_details)} decisions listed but not yet downloaded.</div>
+        <div className="mt-2 text-xs text-slate-500">{nf.format(stats.pending_details)} recent decisions waiting to be read.</div>
       )}
       {backfillLine && !running && <div className="mt-1 text-xs text-slate-500" data-testid="backfill-line">{backfillLine}</div>}
     </div>
@@ -212,6 +223,7 @@ export default function Decisions() {
   const to = params.get("to") || "";
   const cats = useMemo(() => (params.get("category") || "").split(",").filter(Boolean), [params]);
   const page = Math.max(1, parseInt(params.get("page") || "1", 10));
+  const scope = params.get("scope") === "text" || judge ? "text" : "all";
 
   const [draft, setDraft] = useState(q);
   const [judgeDraft, setJudgeDraft] = useState(judge);
@@ -250,12 +262,13 @@ export default function Decisions() {
         q: q || undefined, country: country || undefined, judge: judge || undefined,
         category: cats.length ? cats.join(",") : undefined,
         decided_from: from || undefined, decided_to: to || undefined, page, page_size: PAGE_SIZE,
+        scope: scope === "text" ? "text" : undefined,
       },
     }).then(({ data }) => { if (live) setData(data); })
       .catch((e) => { if (live) setError(e?.response?.data?.detail || "Search failed. Please try again in a moment."); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [q, country, judge, cats, from, to, page]);
+  }, [q, country, judge, cats, from, to, page, scope]);
 
   const re = useMemo(() => termsRegex(queryTerms(q)), [q]);
   const toggleCat = (c) => update({ category: cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c] });
@@ -380,7 +393,7 @@ export default function Decisions() {
               <h1 className="mt-1 font-serif text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">Employment Tribunal decisions</h1>
               <p className="mt-3 text-slate-600">
                 {stats ? <><span className="font-semibold tabular-nums text-slate-900" data-testid="total-decisions">{nf.format(stats.total)}</span> first-instance decisions</> : "First-instance decisions"}
-                {" "}from England &amp; Wales and Scotland, published on GOV.UK since 2017. Search the full text of each judgment.
+                {" "}from England &amp; Wales and Scotland, published on GOV.UK. Search every decision by party, case number, claim type or date, or search inside the judgments from the last 12 months.
               </p>
             </div>
             <SyncPanel stats={stats} onSynced={onSynced} />
@@ -389,7 +402,7 @@ export default function Decisions() {
           <form onSubmit={submit} className="relative mt-7" data-testid="decision-search-form">
             <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
             <input value={draft} onChange={(e) => setDraft(e.target.value)} data-testid="decision-search-input"
-              placeholder='Search judgments or a case number, e.g. "selection pool" redundancy'
+              placeholder={scope === "text" ? 'Words in the judgment, e.g. "selection pool" redundancy' : "A party, case number or subject, e.g. Tesco, 2203456/2024, redundancy"}
               className="h-14 w-full rounded-lg border border-slate-300 bg-white pl-12 pr-36 text-base text-slate-900 placeholder:text-slate-400 focus:border-green-800 focus:outline-none focus:ring-2 focus:ring-green-800/30" />
             {draft && (
               <button type="button" onClick={() => { setDraft(""); update({ q: "" }); }} data-testid="clear-search" aria-label="Clear search"
@@ -402,12 +415,27 @@ export default function Decisions() {
               Search
             </button>
           </form>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs font-medium" role="radiogroup" aria-label="What to search" data-testid="search-scope">
+              {[["all", `All decisions${stats?.total ? ` (${nf.format(stats.total)})` : ""}`], ["text", "Inside judgments (last 12 months)"]].map(([k, label]) => (
+                <button key={k} role="radio" aria-checked={scope === k} disabled={!!judge && k === "all"} onClick={() => update({ scope: k === "text" ? "text" : "" })} data-testid={`scope-${k}`}
+                  className={cn("rounded px-3 py-1.5 transition-colors focus:outline-none focus:ring-2 focus:ring-green-800 disabled:opacity-50", scope === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100")}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {judge && <span className="text-xs text-slate-500">Judge filters search the judgments read so far.</span>}
+          </div>
           <p className="mt-2 hidden items-center gap-1.5 text-xs text-slate-500 sm:flex">
             <Info className="h-3.5 w-3.5" /> Use quotes for exact phrases and a minus sign to exclude a word, e.g. <code className="rounded bg-white px-1 text-slate-700">"unfair dismissal" -redundancy</code>
           </p>
-          {stats?.fulltext_days > 0 && (
+          {scope === "all" ? (
             <p className="mt-1 text-xs text-slate-500" data-testid="coverage-note">
-              Full-text search covers decisions from the last {stats.fulltext_days >= 365 && stats.fulltext_days % 365 === 0 ? `${stats.fulltext_days / 365 === 1 ? "12 months" : `${stats.fulltext_days / 365} years`}` : `${stats.fulltext_days} days`}. Older decisions can be found by party name or case number, and every decision opens in full.
+              Searching GOV.UK's index of every published decision: titles, parties, case numbers and claim types. Every decision opens in full.
+            </p>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500" data-testid="coverage-note">
+              Searching the full text of {stats?.with_text ? nf.format(stats.with_text) : "recent"} judgments from the last 12 months{stats?.pending_details ? ` (${nf.format(stats.pending_details)} more being read)` : ""}.
             </p>
           )}
         </div>

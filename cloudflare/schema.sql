@@ -1,6 +1,7 @@
 -- Employment Tribunal decisions (GOV.UK) on Cloudflare D1.
--- The Worker applies this automatically (all statements are idempotent).
+-- The Worker applies this automatically (all statements are idempotent; column additions are in src/db.js).
 
+-- Recent decisions (published within FULLTEXT_DAYS): the full-text search index and the daily digest.
 CREATE TABLE IF NOT EXISTS decisions (
   id               INTEGER PRIMARY KEY,   -- 52-bit FNV-1a hash of slug (also the FTS rowid)
   slug             TEXT NOT NULL,
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 CREATE INDEX IF NOT EXISTS decisions_date ON decisions(decision_date DESC);
 CREATE INDEX IF NOT EXISTS decisions_pending ON decisions(public_timestamp DESC) WHERE detail_state = 0;
+CREATE INDEX IF NOT EXISTS decisions_published ON decisions(public_timestamp);
 
 CREATE TABLE IF NOT EXISTS decision_categories (
   category      TEXT NOT NULL,
@@ -30,13 +32,32 @@ CREATE TABLE IF NOT EXISTS decision_categories (
   PRIMARY KEY (category, decision_date, id)
 ) WITHOUT ROWID;
 
--- Contentless index: text is not stored, only searchable. Titles (parties + case numbers)
--- are indexed for every decision; bodies only within FULLTEXT_DAYS.
+-- Contentless index: text is not stored, only searchable.
 CREATE VIRTUAL TABLE IF NOT EXISTS decisions_fts USING fts5(
   title, body, judge,
   content = '', contentless_delete = 1,
   tokenize = 'porter unicode61 remove_diacritics 2'
 );
+
+-- Every decision on GOV.UK (the whole archive), one compact row each, for the analytics dashboard.
+-- outcome: -1 text not fetched yet, 0 unknown, 1 won, 2 partly won, 3 lost, 4 struck out, 5 withdrawn/settled.
+CREATE TABLE IF NOT EXISTS facts (
+  id              INTEGER PRIMARY KEY,
+  slug            TEXT NOT NULL,
+  title           TEXT,
+  decision_date   TEXT,
+  country         TEXT,
+  cats            TEXT,                   -- JSON array of GOV.UK category slugs
+  outcome         INTEGER,
+  award           INTEGER,                -- £, total ordered to be paid to the claimant
+  claimant_rep    INTEGER,                -- 1 represented, 0 not, NULL unknown
+  respondent_rep  INTEGER,
+  respondent_type INTEGER,                -- see RESPONDENT_TYPES in src/extract.js
+  docs            TEXT,                   -- JSON array of document kinds
+  judge           TEXT
+);
+-- Awarded decisions only (a few percent of rows), so award figures read a small slice of the archive.
+CREATE INDEX IF NOT EXISTS facts_awarded ON facts(award) WHERE award > 0 AND outcome IN (1, 2);
 
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,

@@ -6,6 +6,7 @@ import {
   CalendarDays, Globe, AlertTriangle, X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { OUTCOME_COLORS, OUTCOME_LABELS, gbp } from "@/lib/insights";
 import { Nav } from "@/components/Nav";
 import { cn } from "@/lib/utils";
 import {
@@ -298,6 +299,23 @@ export default function Decision() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>Text extracted from the published PDF. Layout and numbering may differ from the original, so check the PDF before you quote or cite it. First-instance decisions do not bind other tribunals.</span>
           </div>
+
+          {d.analysis && (d.analysis.outcome || d.analysis.award || d.analysis.summary) && (
+            <section className="mb-6 rounded-lg border border-slate-200 bg-white p-5" data-testid="decision-analysis">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">At a glance</span>
+                {d.analysis.outcome && (
+                  <span className="inline-flex items-center gap-1.5 rounded border border-slate-200 px-1.5 py-0.5 text-xs font-medium text-slate-800">
+                    <span className="inline-block h-2 w-2 rounded-sm" style={{ background: OUTCOME_COLORS[d.analysis.outcome] }} />{OUTCOME_LABELS[d.analysis.outcome] || d.analysis.outcome}
+                  </span>
+                )}
+                {d.analysis.award && <span className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-semibold text-white">{gbp(d.analysis.award)} awarded</span>}
+                {d.analysis.claimant_represented != null && <span className="text-xs text-slate-500">Claimant {d.analysis.claimant_represented ? "represented" : "in person"}</span>}
+              </div>
+              {d.analysis.summary && <p className="mt-3 text-sm leading-relaxed text-slate-700">{d.analysis.summary}</p>}
+              <p className="mt-2 text-[11px] text-slate-500">Read automatically from the judgment: check the text below.</p>
+            </section>
+          )}
 
           <div ref={bodyRef} className="rounded-lg border border-slate-200 bg-white px-6 py-8 sm:px-12 sm:py-12" data-testid="decision-body">
             {hasText ? (
