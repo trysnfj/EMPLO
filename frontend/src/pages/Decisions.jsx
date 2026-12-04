@@ -12,6 +12,7 @@ import {
   categoryLabel, countryLabel, formatDate, nf, queryTerms, termsRegex, splitHits, timeAgo, COUNTRIES,
 } from "@/lib/tribunal";
 import { OUTCOME_COLORS, OUTCOME_LABELS, gbp } from "@/lib/insights";
+import { CompanyInput, CompanyProfile } from "@/components/CompanySearch";
 
 const PAGE_SIZE = 20;
 const DATE_PRESETS = [
@@ -219,6 +220,7 @@ export default function Decisions() {
   const q = params.get("q") || "";
   const country = params.get("country") || "";
   const judge = params.get("judge") || "";
+  const company = params.get("company") || "";
   const from = params.get("from") || "";
   const to = params.get("to") || "";
   const cats = useMemo(() => (params.get("category") || "").split(",").filter(Boolean), [params]);
@@ -261,7 +263,7 @@ export default function Decisions() {
     setError(null);
     api.get("/tribunal-decisions", {
       params: {
-        q: q || undefined, country: country || undefined, judge: judge || undefined,
+        q: q || undefined, country: country || undefined, judge: judge || undefined, company: company || undefined,
         category: cats.length ? cats.join(",") : undefined,
         decided_from: from || undefined, decided_to: to || undefined, page, page_size: PAGE_SIZE,
         scope: scope === "text" ? "text" : undefined,
@@ -270,7 +272,7 @@ export default function Decisions() {
       .catch((e) => { if (live) setError(e?.response?.data?.detail || "Search failed. Please try again in a moment."); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [q, country, judge, cats, from, to, page, scope]);
+  }, [q, country, judge, company, cats, from, to, page, scope]);
 
   const re = useMemo(() => termsRegex(queryTerms(q)), [q]);
   const toggleCat = (c) => update({ category: cats.includes(c) ? cats.filter((x) => x !== c) : [...cats, c] });
@@ -288,7 +290,7 @@ export default function Decisions() {
     .filter((c) => !catFilter || categoryLabel(c.category).toLowerCase().includes(catFilter.toLowerCase()))
     .slice(0, showAllCats || catFilter ? undefined : 10);
   const activePreset = DATE_PRESETS.find((p) => from && p.from() === from && !to);
-  const hasFilters = !!(q || country || judge || from || to || cats.length);
+  const hasFilters = !!(q || country || judge || company || from || to || cats.length);
   const total = data?.total ?? 0;
   const pages = Math.ceil(total / PAGE_SIZE);
   const empty = stats && stats.total === 0;
@@ -395,7 +397,7 @@ export default function Decisions() {
               <h1 className="mt-1 font-serif text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">Employment Tribunal decisions</h1>
               <p className="mt-3 text-slate-600">
                 {stats ? <><span className="font-semibold tabular-nums text-slate-900" data-testid="total-decisions">{nf.format(stats.total)}</span> first-instance decisions</> : "First-instance decisions"}
-                {" "}from England &amp; Wales and Scotland, published on GOV.UK. Search every decision by party, case number, claim type or date, or search inside {fullAll ? "every judgment" : "the judgments from the last 12 months"}.
+                {" "}from England &amp; Wales and Scotland, published on GOV.UK. Search every decision by party, company, case number, claim type or date, or search inside {fullAll ? "every judgment" : "the judgments from the last 12 months"}.
               </p>
             </div>
             <SyncPanel stats={stats} onSynced={onSynced} />
@@ -426,12 +428,16 @@ export default function Decisions() {
                 </button>
               ))}
             </div>
-            {judge && <span className="text-xs text-slate-500">Judge filters search the judgments read so far.</span>}
+            <CompanyInput value={company} onSelect={(name) => update({ company: name })} className="w-full sm:ml-auto sm:w-80" />
           </div>
           <p className="mt-2 hidden items-center gap-1.5 text-xs text-slate-500 sm:flex">
             <Info className="h-3.5 w-3.5" /> Use quotes for exact phrases and a minus sign to exclude a word, e.g. <code className="rounded bg-white px-1 text-slate-700">"unfair dismissal" -redundancy</code>
           </p>
-          {scope === "all" ? (
+          {company ? (
+            <p className="mt-1 text-xs text-slate-500" data-testid="coverage-note">
+              Showing decisions where {company} is a respondent (the employer), from all {stats?.total ? nf.format(stats.total) : ""} decisions{q ? `, also matching “${q}” anywhere in the judgment` : ""}.
+            </p>
+          ) : scope === "all" ? (
             <p className="mt-1 text-xs text-slate-500" data-testid="coverage-note">
               Searching GOV.UK's index of every published decision: titles, parties, case numbers and claim types. Every decision opens in full.
             </p>
@@ -465,6 +471,7 @@ export default function Decisions() {
             {q && <Chip onRemove={() => update({ q: "" })} testid="chip-remove-q">“{q}”</Chip>}
             {country && <Chip onRemove={() => update({ country: "" })} testid="chip-remove-country">{countryLabel(country)}</Chip>}
             {judge && <Chip onRemove={() => update({ judge: "" })} testid="chip-remove-judge">EJ {judge}</Chip>}
+            {company && <Chip onRemove={() => update({ company: "" })} testid="chip-remove-company">Company: {company}</Chip>}
             {(from || to) && <Chip onRemove={() => update({ from: "", to: "" })} testid="chip-remove-dates">{from ? formatDate(from) : "…"} – {to ? formatDate(to) : "today"}</Chip>}
             {cats.map((c) => <Chip key={c} onRemove={() => toggleCat(c)} testid={`chip-remove-${c}`}>{categoryLabel(c)}</Chip>)}
             {hasFilters && (
@@ -474,6 +481,12 @@ export default function Decisions() {
               </button>
             )}
           </div>
+
+          {company && page === 1 && (
+            <div className="mt-5">
+              <CompanyProfile name={company} cats={cats} onCategory={toggleCat} />
+            </div>
+          )}
 
           <div className="mt-5 space-y-3">
             {error && <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">{error}</div>}

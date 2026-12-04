@@ -6,8 +6,10 @@ GOV.UK Employment Tribunal decisions, stored in D1 (`emplo-case-law`).
 - `src/index.js`: routes `/api/*` to the API; everything else is the React build (`../frontend/build`, case-law-only mode).
 - `src/api.js`: the API. Search (`/api/tribunal-decisions`) queries GOV.UK's index of every decision (about 136,000)
   and adds what D1 knows (outcome, award, judge); `scope=text` searches inside judgments from the last
-  `FULLTEXT_DAYS` (D1 full-text index). Also `/stats`, `/sync`, `/digest?date=` (decisions published that day),
-  `/analytics` (the dashboard) and `/{slug}`.
+  `FULLTEXT_DAYS` (D1 full-text index). `company=` filters by respondent (the employer) using `respondents_fts`,
+  an index over `decisions.respondent` that triggers keep current. Also `/companies?q=` (name suggestions),
+  `/company?name=` (an employer's outcomes, awards, years and claim types), `/stats`, `/sync`,
+  `/digest?date=` (decisions published that day), `/analytics` (the dashboard) and `/{slug}`.
 - `src/sync.js`: two schedules.
   - `37 5 * * *` (05:37 UTC daily): lists the decisions GOV.UK published since the last run, refreshes the dashboard.
   - `* * * * *` (every minute): background work in small slices, because the free plan allows ~50 outbound

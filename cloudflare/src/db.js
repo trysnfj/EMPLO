@@ -21,6 +21,14 @@ async function migrate(db) {
       if (table === "decisions") await db.prepare("UPDATE decisions SET detail_state = 0, attempts = 0 WHERE detail_state IN (1, 2)").run();
     }
   }
+  // The company index is filled from the rows already there once; the triggers keep it current after that.
+  const built = await db.prepare("SELECT 1 AS ok FROM meta WHERE key = 'respondents_fts_built'").first();
+  if (!built) {
+    await db.batch([
+      db.prepare("INSERT INTO respondents_fts(respondents_fts) VALUES ('rebuild')"),
+      db.prepare("INSERT INTO meta(key, value) VALUES ('respondents_fts_built', '1') ON CONFLICT(key) DO NOTHING"),
+    ]);
+  }
 }
 
 /** Apply the schema once per isolate. */

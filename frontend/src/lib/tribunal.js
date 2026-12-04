@@ -216,3 +216,12 @@ export function citation(d) {
   const date = d.decision_date ? formatDate(d.decision_date, { day: "numeric", month: "long", year: "numeric" }) : "";
   return `${parties} (Employment Tribunal${d.country ? `, ${countryLabel(d.country)}` : ""}, ${cn}${date ? `, ${date}` : ""})`;
 }
+
+/** The employer in a respondent string, for company search: drops "and others" and named individuals after it. */
+export function primaryRespondent(r) {
+  return String(r || "")
+    .replace(/^\(1\)\s*/, "")
+    .split(/\s+\(2\)\s+|\s+(?:and|&)\s+(?:(?:Mr|Mrs|Ms|Miss|Mx|Dr)\.?\s)/)[0]
+    .replace(/\s*(?:,|and|&)\s*(?:others?|another)\s*$/i, "")
+    .trim();
+}

@@ -39,6 +39,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS decisions_fts USING fts5(
   tokenize = 'porter unicode61 remove_diacritics 2'
 );
 
+-- Respondent names (employers) for company search: an external-content index over decisions.respondent,
+-- kept in step by triggers (each trigger stays on one line: src/db.js splits statements at line-ending semicolons).
+CREATE VIRTUAL TABLE IF NOT EXISTS respondents_fts USING fts5(
+  respondent, content = 'decisions', content_rowid = 'id',
+  tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
+);
+CREATE TRIGGER IF NOT EXISTS decisions_resp_ai AFTER INSERT ON decisions BEGIN INSERT INTO respondents_fts(rowid, respondent) VALUES (new.id, new.respondent); END;
+CREATE TRIGGER IF NOT EXISTS decisions_resp_ad AFTER DELETE ON decisions BEGIN INSERT INTO respondents_fts(respondents_fts, rowid, respondent) VALUES ('delete', old.id, old.respondent); END;
+CREATE TRIGGER IF NOT EXISTS decisions_resp_au AFTER UPDATE OF respondent ON decisions BEGIN INSERT INTO respondents_fts(respondents_fts, rowid, respondent) VALUES ('delete', old.id, old.respondent); INSERT INTO respondents_fts(rowid, respondent) VALUES (new.id, new.respondent); END;
+
 -- Every decision on GOV.UK (the whole archive), one compact row each, for the analytics dashboard.
 -- outcome: -1 text not fetched yet, 0 unknown, 1 won, 2 partly won, 3 lost, 4 struck out, 5 withdrawn/settled.
 CREATE TABLE IF NOT EXISTS facts (

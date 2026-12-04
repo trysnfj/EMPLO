@@ -8,8 +8,9 @@ import { extractFacts, OUTCOMES } from "./extract.js";
 import { analyticsJson } from "./analytics.js";
 import { FACT_SQL, factArgs } from "./facts.js";
 import { setMetaStmt, rowsWritten } from "./db.js";
+import { companyMatch, companySuggestions, companyProfile } from "./company.js";
 
-const COUNT_CAP = 1000;
+const COUNT_CAP = 5000;
 const SOURCE = "GOV.UK Employment Tribunal decisions. Contains public sector information licensed under the Open Government Licence v3.0.";
 const CASE_NO = /^\s*(\d{4,7})\s*\/\s*(\d{4})\s*$/;
 
@@ -79,7 +80,9 @@ async function listFromGovuk(env, { q, country, cats, from, to, page, pageSize }
 async function listDecisions(env, url) {
   const p = url.searchParams;
   const judge = (p.get("judge") || "").trim();
-  if (p.get("scope") !== "text" && !judge) {
+  const company = (p.get("company") || "").trim();
+  // GOV.UK's index cannot search one party's name, so judge and company filters use the local copy (every decision).
+  if (p.get("scope") !== "text" && !judge && !company) {
     const from = p.get("decided_from") || "";
     const to = p.get("decided_to") || "";
     try {
@@ -105,6 +108,9 @@ async function listFromIndex(env, url) {
   const q = (p.get("q") || "").trim();
   const country = p.get("country") || "";
   const judge = (p.get("judge") || "").trim();
+  const company = (p.get("company") || "").trim().slice(0, 200);
+  const companyFts = company ? companyMatch(company) : null;
+  if (company && !companyFts) return json({ detail: "Type more of the company name." }, 400);
   const from = p.get("decided_from") || "";
   const to = p.get("decided_to") || "";
   const cats = (p.get("category") || "").split(",").filter(Boolean).slice(0, 5);
@@ -130,15 +136,19 @@ async function listFromIndex(env, url) {
   if (useFts) {
     from_ = "decisions_fts f JOIN decisions d ON d.id = f.rowid";
     where.push(`decisions_fts MATCH ${bind(match.join(" AND "))}`);
+  } else if (companyFts) {
+    from_ = "respondents_fts r JOIN decisions d ON d.id = r.rowid";
+    where.push(`respondents_fts MATCH ${bind(companyFts)}`);
   } else if (cats.length) {
     from_ = "decision_categories c0 JOIN decisions d ON d.id = c0.id";
     where.push(`c0.category = ${bind(cats[0])}`);
     dateCol = "c0.decision_date";
   }
-  const extraCats = useFts ? cats : cats.slice(1);
+  const extraCats = useFts || companyFts ? cats : cats.slice(1);
   for (const c of extraCats) {
     where.push(`EXISTS (SELECT 1 FROM decision_categories c WHERE c.category = ${bind(c)} AND c.decision_date = d.decision_date AND c.id = d.id)`);
   }
+  if (companyFts && useFts) where.push(`d.id IN (SELECT rowid FROM respondents_fts WHERE respondents_fts MATCH ${bind(companyFts)})`);
   if (country) where.push(`d.country = ${bind(country)}`);
   if (from) where.push(`${dateCol} >= ${bind(from)}`);
   if (to) where.push(`${dateCol} <= ${bind(to)}`);
@@ -250,6 +260,18 @@ async function getDigest(env, url) {
     200, { "cache-control": "public, max-age=120" });
 }
 
+async function getCompanies(env, url) {
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+  return json({ items: await companySuggestions(env.DB, q) }, 200, { "cache-control": "public, max-age=600" });
+}
+
+async function getCompany(env, url) {
+  const name = (url.searchParams.get("name") || "").trim().slice(0, 200);
+  const profile = await companyProfile(env.DB, name);
+  if (!profile) return json({ detail: "Type more of the company name." }, 400);
+  return json({ ...profile, source: SOURCE }, 200, { "cache-control": "public, max-age=600" });
+}
+
 async function getAnalytics(env) {
   const meta = await getMeta(env.DB);
   const body = await analyticsJson(env.DB, {
@@ -312,6 +334,8 @@ export async function handleApi(request, env, ctx) {
     if (path === "/api/tribunal-decisions/analytics" && method === "GET") return await getAnalytics(env);
     if (path === "/api/tribunal-decisions/import" && method === "POST") return await importFacts(request, env);
     if (path === "/api/tribunal-decisions/digest" && method === "GET") return await getDigest(env, url);
+    if (path === "/api/tribunal-decisions/companies" && method === "GET") return await getCompanies(env, url);
+    if (path === "/api/tribunal-decisions/company" && method === "GET") return await getCompany(env, url);
     if (path === "/api/tribunal-decisions/sync" && method === "POST") {
       const meta = await getMeta(env.DB);
       if (meta.lock_until && meta.lock_until > Date.now()) return json({ detail: "A sync is already running." }, 409);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
+  Building2,
   ArrowLeft, ArrowUpRight, FileDown, Copy, Check, Search, ChevronUp, ChevronDown, Landmark, Gavel,
   CalendarDays, Globe, AlertTriangle, X,
 } from "lucide-react";
@@ -10,7 +11,7 @@ import { OUTCOME_COLORS, OUTCOME_LABELS, gbp } from "@/lib/insights";
 import { Nav } from "@/components/Nav";
 import { cn } from "@/lib/utils";
 import {
-  categoryLabel, countryLabel, formatDate, formatDecision, citation, splitHits, termsRegex, queryTerms, nf,
+  categoryLabel, countryLabel, formatDate, formatDecision, citation, splitHits, termsRegex, queryTerms, nf, primaryRespondent,
 } from "@/lib/tribunal";
 
 function MetaCell({ icon: Icon, label, children, testid }) {
@@ -215,6 +216,12 @@ export default function Decision() {
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-green-800">
               {copied ? <Check className="h-4 w-4 text-green-700" /> : <Copy className="h-4 w-4" />} Copy citation
             </button>
+            {d.respondent && (
+              <Link to={`/decisions?company=${encodeURIComponent(primaryRespondent(d.respondent))}`} data-testid="company-link"
+                className="inline-flex h-9 max-w-sm items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-green-800">
+                <Building2 className="h-4 w-4 shrink-0" /> <span className="truncate">Other decisions against {primaryRespondent(d.respondent)}</span>
+              </Link>
+            )}
           </div>
         </div>
       </header>
