@@ -50,3 +50,10 @@ Source: GOV.UK finder `/employment-tribunal-decisions` (~136k decisions, England
 - API: `GET /api/tribunal-decisions?q=&category=a,b&country=&judge=&decided_from=&decided_to=&page=&page_size=` (q = full-text via Mongo text index, or an exact case number like `6006599/2025`), `GET /api/tribunal-decisions/{slug}`, `GET /api/tribunal-decisions/stats`, `POST /api/tribunal-decisions/sync?full=&since=&limit=` (background), `GET /api/tribunal-decisions/sync` (progress).
 - Tests: `backend/tests/test_tribunal_ingest.py` (offline; needs `mongomock-motor`).
 - Frontend (Case law): `/decisions` search page (full-text + case-number search, filters for jurisdiction, decision date, judge and claim type with counts, URL-synced state, pagination, GOV.UK sync panel with progress) and `/decisions/:slug` reader (parties header, metadata bento, find-in-decision with match navigation, auto contents, claim-type links, original PDF + GOV.UK links, copy citation, PDF-extraction caution). Text formatting heuristics in `frontend/src/lib/tribunal.js` (`formatDecision`). Nav item "Case law".
+
+## Tribunal Outcome Predictor (2026-12-04)
+- Free page at `/predictor` (also in the case-law-only build served by the `emplo-case-law` Worker).
+- Form: claim type, annual salary, length of service, employer industry, job title.
+- `frontend/src/lib/predictor.js` maps claim types to GOV.UK categories and industries to respondent types, then uses the dashboard model (`lib/insights.js`, trained in the browser from `/api/tribunal-decisions/analytics`). Representation is averaged over the mix seen for that claim type; England & Wales assumed.
+- Shows: chance of winning at least in part if decided at a hearing, outcome mix for the claim type, award quartiles (and median in weeks of pay), a 2-year service note for unfair dismissal/redundancy, link to similar decisions.
+- Job title and service length do not affect the estimate (not in the data).

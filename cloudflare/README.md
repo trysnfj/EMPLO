@@ -37,6 +37,7 @@ Cloudflare dashboard → Workers & Pages → Create → Import a repository → 
 | Setting | Value |
 | --- | --- |
 | Project name | `emplo-case-law` (must match `name` in `wrangler.jsonc`) |
+| Production branch | `claude/loving-lovelace-txh5e5` (connected 2026-12-04; pushes deploy automatically) |
 | Root directory | `cloudflare` |
 | Build command | *(leave empty: `wrangler.jsonc` builds the frontend)* |
 | Deploy command | `npx wrangler deploy` |
