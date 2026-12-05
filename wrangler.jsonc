@@ -1,17 +1,19 @@
 // Case law (Employment Tribunal decisions) on Cloudflare Workers + D1.
-// Deployed by Workers Builds from GitHub: root directory "cloudflare", deploy command "npx wrangler deploy".
+// Deployed by Workers Builds from GitHub: root directory "/" (or "cloudflare"; wrangler finds this file by
+// searching upward), deploy command "npx wrangler deploy". Paths below are relative to the repo root.
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
+  "$schema": "cloudflare/node_modules/wrangler/config-schema.json",
   "name": "emplo-case-law",
-  "main": "src/index.js",
+  "main": "cloudflare/src/index.js",
   "compatibility_date": "2025-09-01",
 
-  // Builds the React app in "case law only" mode, served as static assets.
+  // Builds the React app in "case law only" mode, served as static assets. The Emergent visual-edits package
+  // (editor tooling, fetched from assets.emergent.sh) is dropped from the build copy: the site does not need it.
   "build": {
-    "command": "cd ../frontend && yarn install --network-timeout 600000 && CI=false GENERATE_SOURCEMAP=false REACT_APP_BACKEND_URL= REACT_APP_CASE_LAW_ONLY=true yarn build"
+    "command": "{ cd frontend 2>/dev/null || cd ../frontend; } && npm pkg delete dependencies.@emergentbase/visual-edits devDependencies.@emergentbase/visual-edits && yarn install --network-timeout 600000 && CI=false GENERATE_SOURCEMAP=false REACT_APP_BACKEND_URL= REACT_APP_CASE_LAW_ONLY=true yarn build"
   },
   "assets": {
-    "directory": "../frontend/build",
+    "directory": "frontend/build",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]

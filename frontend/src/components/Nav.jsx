@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { LayoutDashboard, BarChart3, FileText, Landmark, LineChart, Newspaper } from "lucide-react";
+import { LayoutDashboard, BarChart3, FileText, Landmark, LineChart, Newspaper, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { CASE_LAW_ONLY } from "@/lib/api";
 
@@ -10,6 +10,7 @@ const items = [
   { to: "/digest", label: "Daily digest", icon: Newspaper, id: "nav-digest", caseLaw: true },
   { to: "/forms", label: "Tribunal forms", icon: FileText, id: "nav-forms" },
   { to: "/analytics", label: "Insights", icon: BarChart3, id: "nav-analytics" },
+  { to: "/predictor", label: "Outcome predictor", icon: TrendingUp, id: "nav-predictor", caseLaw: true },
 ];
 
 export const Nav = () => {

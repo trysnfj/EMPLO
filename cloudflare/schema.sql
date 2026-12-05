@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS facts (
   respondent_type INTEGER,                -- see RESPONDENT_TYPES in src/extract.js
   docs            TEXT,                   -- JSON array of document kinds
   judge           TEXT
+  -- heads TEXT: JSON £ per head of loss for won claims, e.g. {"itf":10000,"interest":1028} (added in src/db.js)
 );
 -- Awarded decisions only (a few percent of rows), so award figures read a small slice of the archive.
 CREATE INDEX IF NOT EXISTS facts_awarded ON facts(award) WHERE award > 0 AND outcome IN (1, 2);

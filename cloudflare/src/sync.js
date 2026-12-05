@@ -16,18 +16,8 @@ import { BASE_URL, PATH_PREFIX, slugId, slugFromLink, parseTitle, parseJudge, ma
 import { FACT_SQL, factRow, factArgs } from "./facts.js";
 import { computeAnalytics } from "./analytics.js";
 
-export const CATEGORIES = ["age-discrimination", "agency-workers", "blacklisting-regulations", "breach-of-contract",
-  "central-arbitration-committee-cac", "certification-officer", "contract-of-employment", "disability-discrimination",
-  "employment-agencies-act-1973", "equal-pay-act", "european-material", "fixed-term-regulations", "flexible-working",
-  "harassment", "health-safety", "human-rights", "improvement-notice", "interim-relief", "jurisdictional-points",
-  "maternity-and-pregnancy-rights", "national-minimum-wage", "national-security", "notice-appeal",
-  "parental-and-maternity-leave", "part-time-workers", "pension", "practice-and-procedure-issues", "protective-award",
-  "public-interest-disclosure", "race-discrimination", "redundancy", "religion-or-belief-discrimination", "renumeration",
-  "reorganisation", "reserved-forces-act", "right-to-be-accompanied", "rights-on-insolvency", "sex-discrimination",
-  "sexual-orientation-discrimination-transexualism", "statutory-discipline-and-grievance-procedures", "tax",
-  "temporary-employment", "time-limits", "time-off", "time-to-train", "trade-union-membership", "trade-union-rights",
-  "transfer-of-undertakings", "unfair-dismissal", "unlawful-deduction-from-wages", "victimisation-discrimination",
-  "working-time-regulations", "written-pay-statement", "written-statements"];
+export { CATEGORIES } from "./categories.js";
+import { CATEGORIES } from "./categories.js";
 export const COUNTRIES = ["england-and-wales", "scotland"];
 
 export const ARCHIVE_FROM = "2015-01";
@@ -277,6 +267,39 @@ async function repairStep(db, budget, archive) {
   return { archive: { ...archive, failed: [...rest, ...still.slice(0, 50)] }, writes };
 }
 
+/**
+ * Won claims stored before heads of loss were extracted: fetch them again and rewrite their facts row
+ * (heads, and the award with the current amount parser). Rows that no longer read as won get heads "{}"
+ * so they are not picked again.
+ */
+export async function headsStep(db, cfg, budget) {
+  const out = { redone: 0, writes: 0 };
+  const limit = Math.min(cfg.detailsPerRun, budget.left - 2);
+  if (limit <= 0) return out;
+  const { results: todo } = await db.prepare(
+    "SELECT id, slug, title, decision_date, country, cats FROM facts INDEXED BY facts_heads_todo WHERE heads IS NULL AND outcome IN (1, 2) LIMIT ?1",
+  ).bind(limit).all();
+  if (!todo.length) return out;
+  const fetched = await mapLimit(todo, 6, async (r) => {
+    try { return { r, content: await getJson(contentUrl(r.slug), budget, { tries: 1 }) }; } catch { return { r, error: true }; }
+  });
+  const stmts = [];
+  for (const { r, content, error } of fetched) {
+    if (content === null) { stmts.push(db.prepare("DELETE FROM facts WHERE id = ?1").bind(r.id)); continue; }
+    if (!error) {
+      let cats = [];
+      try { cats = JSON.parse(r.cats || "[]"); } catch { /* none */ }
+      const text = cleanText(content.details?.metadata?.hidden_indexable_content);
+      stmts.push(factStmt(db, factRow({ ...r, cats }, content, text)));
+      out.redone += 1;
+    }
+    // Not won any more, or not fetchable: do not pick it again.
+    stmts.push(db.prepare("UPDATE facts SET heads = '{}' WHERE id = ?1 AND heads IS NULL").bind(r.id));
+  }
+  out.writes = rowsWritten(await withRetry(() => db.batch(stmts)));
+  return out;
+}
+
 /** Drop full text from the index for decisions that have aged past FULLTEXT_DAYS. */
 export async function pruneStep(db, cfg) {
   if (cfg.fulltextDays <= 0) return { pruned: 0, writes: 0 };
@@ -346,7 +369,9 @@ async function tickIsIdle(db, meta, cfg) {
   const countsFresh = meta.counts && meta.counts.at && Date.now() - Date.parse(meta.counts.at) < 24 * HOUR;
   if (!cursorDone || !archiveDone || !countsFresh) return false;
   const p = await db.prepare("SELECT 1 AS x FROM decisions WHERE detail_state = 0 LIMIT 1").first();
-  return !p;
+  if (p) return false;
+  const h = await db.prepare("SELECT 1 AS x FROM facts INDEXED BY facts_heads_todo WHERE heads IS NULL AND outcome IN (1, 2) LIMIT 1").first();
+  return !h;
 }
 
 /** Run one slice of the sync. trigger: "daily", "tick" or "manual" (the Update button). */
@@ -395,6 +420,13 @@ export async function runSync(env, trigger = "tick") {
 
     // 2. GOV.UK totals for the search page (spread over runs, refreshed daily)
     counts = await countsStep(budget, counts, daily ? 10 : 12);
+
+    // 3a. heads of loss for won claims stored before they were extracted (shares the request budget
+    //     with 3; at most half of it, so new decisions keep flowing)
+    if (budgetLeft() > cfg.detailsPerRun * 12 && budget.left > 4) {
+      const h = await headsStep(db, { ...cfg, detailsPerRun: Math.floor(cfg.detailsPerRun / 2) }, budget);
+      writes += h.writes; run.heads = h.redone;
+    }
 
     // 3. download listed decisions (text index, summary, facts)
     if (budgetLeft() > cfg.detailsPerRun * 12) {

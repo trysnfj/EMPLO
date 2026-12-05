@@ -27,7 +27,8 @@ export function judgmentSections(text) {
     const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 6000);
     const lead = /judge?ment of the/i.test(m[0]) ? m[0].replace(/^[\s\S]*?Tribunal (?:is|that)(?: that| as follows)?:?-?/i, "") : "";
     const end = SECTION_END.exec(rest);
-    const body = flat(lead + " " + (end ? rest.slice(0, end.index) : rest.slice(0, 2500)));
+    // "£. 200.47" (PDF text) would otherwise read as the end of a sentence.
+    const body = flat(lead + " " + (end ? rest.slice(0, end.index) : rest.slice(0, 2500))).replace(/£\s*\.\s*(?=\d)/g, "£");
     if (body.length > 15) out.push(body);
   }
   // Short orders with no heading (e.g. a one-paragraph withdrawal) are all judgment.
@@ -66,13 +67,172 @@ function classify(c) {
   return null;
 }
 
-// A figure ends at a non-digit: "£1,1541" (a typo) is skipped rather than read as £1.
-const MONEY = /£(\s?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?![\d,]*\d)/g;
-const money = (s) => [...s.matchAll(MONEY)]
-  // "£ 1 One week's loss ... 245.99": a row number in an award table, not a sum.
-  .filter((m) => !(m[1] && !m[3] && m[2].length <= 2 && /^\s+[A-Za-z]/.test(s.slice(m.index + m[0].length, m.index + m[0].length + 3))))
-  .map((m) => Number(m[2].replace(/,/g, "")) + (m[3] ? Number(m[3].padEnd(2, "0")) / 100 : 0))
-  .filter((v) => v >= 1 && v <= MAX_AWARD);
+// Amounts as written in judgments, including the forms that PDF text extraction produces:
+// "£19, 402", "£1 ,080", "£6 609", "£12.346.95" (dots for thousands), "£10.380", "£8,772.531" (stray digit).
+const MONEY_RUN = /£\.?\s?(\d[\d\s,.]{0,24})/g;
+export function parseAmount(run) {
+  const m = run.match(/^\d+|[\s,.]+\d+/g);
+  if (!m) return null;
+  let int = m[0];
+  let dec = "";
+  let grouped = false;
+  for (let i = 1; i < m.length; i += 1) {
+    const sep = m[i].replace(/\d+$/, "");
+    const g = m[i].slice(sep.length);
+    const s = sep.replace(/\s/g, "");
+    const last = i === m.length - 1;
+    // "£1,1541": a comma straight after the first digits but not three digits after it is a typo, not a sum.
+    if (i === 1 && s === "," && !/\s/.test(sep) && g.length !== 3) return null;
+    if (s === "," || (s === "" && sep.length === 1)) {
+      // thousands: comma (with stray spaces) or one space, followed by exactly three digits
+      if (g.length !== 3 || int.length > (grouped ? 99 : 3) || (s === "" && grouped === false && int.length > 3)) break;
+      int += g; grouped = true;
+    } else if (s === ".") {
+      if (g.length <= 2 && sep.length === 1) { dec = g; break; } // pence
+      if (g.length === 3 && sep.length === 1) {
+        // "£12.346.95" or "£10.380": thousands; "£8,772.531": pence with a stray digit
+        if (grouped && (last || /,/.test(m.slice(1, i).join("")))) { dec = g.slice(0, 2); break; }
+        if (int.length <= 3) { int += g; grouped = true; continue; }
+      }
+      break;
+    } else break;
+  }
+  const v = Number(int) + (dec ? Number(dec.padEnd(2, "0")) / 100 : 0);
+  return Number.isFinite(v) ? v : null;
+}
+// "loss £ 1 One week's loss of pay ... 245.99": a row number in an award table, not a sum.
+const rowNumber = (s, m) => /^£\.?\s/.test(m[0]) && /^\d{1,2}\s+$/.test(m[1]) && /^[A-Z]/.test(s.slice(m.index + m[0].length));
+export const amountsIn = (s) => [...s.matchAll(MONEY_RUN)].filter((m) => !rowNumber(s, m))
+  .map((m) => ({ value: parseAmount(m[1]), index: m.index, end: m.index + m[0].length }))
+  .filter((a) => a.value != null && a.value >= 1 && a.value <= MAX_AWARD);
+const money = (s) => amountsIn(s).map((a) => a.value);
+
+// Heads of loss. Keys are short because they are stored per decision; labels live in the frontend.
+export const HEADS = [
+  ["itf", /injur(?:y|ies) to (?:(?:her|his|their|the claimant'?s?) )?feelings/i],
+  ["psy", /psychiatric|personal injur|injury to (?:(?:her|his|their) )?health/i],
+  ["agg", /aggravated/i],
+  ["exe", /exemplary/i],
+  ["basic", /basic award/i],
+  ["red", /redundancy pay/i],
+  ["prot", /protective award/i],
+  ["notice", /notice|wrongful(?:ly)? dismiss/i],
+  ["contract", /breach of contract|contractual|damages for breach/i],
+  ["hol", /holiday|annual leave|untaken leave|accrued leave/i],
+  ["wages", /deduction|arrears|wages|salary|minimum wage|underpa(?:id|yment)|unpaid (?:pay|shifts|hours|overtime)/i],
+  ["fin", /compensatory award|statutory rights|(?:loss|losses) of (?:earnings|income|pay|pension|benefits)|lost (?:earnings|income|pay)|financial loss|past loss|future loss|pecuniary/i],
+  ["particulars", /particulars|written statement|section 38|s\.? ?38\b|itemised pay/i],
+  ["ud", /unfair(?:ly)? dismiss/i],
+  ["uplift", /uplift|acas code/i],
+  ["interest", /\binterest\b/i],
+];
+const NOT_A_PAYMENT = /per (?:hour|week|month|annum|day)|an hour|a week|hourly|weekly|gross (?:weekly )?pay of|week'?s pay|salary of|(?:is|was|were) earning|earnings of|wages? (?:was|were|of)|rate of|deposit|costs|preparation time|tribunal fees?|fee of|issue fee|hearing fee|exemption|threshold|statutory (?:cap|maximum|limit)|capped at|limit of/i;
+const CONNECTOR_AFTER = /^\s*(?:\((?:gross|net)\)\s*)?(?:gross|net)?\s*(?:in respect of|in relation to|by way of|for|as|being|in|representing|towards)\b/i;
+const TOTAL_WORD = /\btotal\b|sub-?total|totalling|aggregate|prescribed element|grand sum|making (?:an? |the )?(?:award|total|sum)|bringing (?:the|it|this)|giving (?:an? |the )?(?:award|total|sum)|(?:payable|due) (?:is|of)\b(?=[^£]{0,20}$)/gi;
+const SUB_TOTAL = /total (?:interest|award|compensation|sum|amount|payable)/i;
+const BREAKDOWN_AFTER = /^\s*[,(]?\s*(?:which|that)?\s*(?:is )?(?:compris|made up|consist|calculated|broken down|as follows|in total)/i;
+
+/** Is the amount at the end of `before` a total (rather than one head)? */
+function isTotal(before, after) {
+  if (BREAKDOWN_AFTER.test(after) || SUB_TOTAL.test(before.slice(-40))) return true;
+  let t = -1;
+  for (const m of before.matchAll(TOTAL_WORD)) t = m.index;
+  if (t < 0) return false;
+  return !HEADS.some(([, re]) => { const g = new RegExp(re.source, "gi"); return [...before.matchAll(g)].some((m) => m.index > t); });
+}
+
+function headFor(before, after) {
+  // "Interest on injury to feelings £1,869", "uplift on the compensatory award £3,479"
+  const lead = /\b(interest|uplift)\s+(?:on|in respect of|applied to|to)\b[^£]*$/i.exec(before);
+  if (lead) return lead[1].toLowerCase() === "interest" ? "interest" : "uplift";
+  if (CONNECTOR_AFTER.test(after)) {
+    let best = null;
+    for (const [k, re] of HEADS) { const m = re.exec(after.slice(0, 70)); if (m && (!best || m.index < best.i)) best = { k, i: m.index }; }
+    if (best) return best.k;
+  }
+  // The nearest head named before the amount; "unfair dismissal" only when nothing more specific is named
+  // ("a basic award for unfair dismissal of £5,100" is a basic award).
+  let best = null;
+  let general = null;
+  for (const [k, re] of HEADS) {
+    const g = new RegExp(re.source, "gi");
+    for (const m of before.matchAll(g)) {
+      if (k === "ud") { general = k; continue; }
+      if (!best || m.index > best.i) best = { k, i: m.index };
+    }
+  }
+  return best ? best.k : general;
+}
+
+/** £ per head of loss (e.g. { itf: 10000, interest: 1028 }), from the judgment sections of a won claim. */
+export function awardHeads(sections) {
+  const seen = new Map(); // head -> Set of amounts (judgments are often repeated in the text)
+  for (const s of sections) {
+    for (const c of clauses(s)) {
+      const k = classify(c);
+      if (k === "lost" || k === "struck" || k === "withdrawn") continue;
+      if (RE.claimantPays.test(c)) continue;
+      const clean = c.replace(/\((?!gross|net)[^)]*\)/gi, (x) => " ".repeat(x.length));
+      const amounts = amountsIn(clean);
+      if (!amounts.length) continue;
+      let prevHead = null;
+      amounts.forEach((a, i) => {
+        const before = clean.slice(i ? amounts[i - 1].end : 0, a.index);
+        const after = clean.slice(a.end, i + 1 < amounts.length ? amounts[i + 1].index : a.end + 90);
+        if (NOT_A_PAYMENT.test(before.slice(-40)) || NOT_A_PAYMENT.test(after.slice(0, 25))) return;
+        if (isTotal(before, after)) { prevHead = null; return; } // totals are not a head
+        if (/(?:\bx|×|\*)\s*$/i.test(before) || /^\s*(?:x\b|×|\*|=)/i.test(after)) return; // working, e.g. "4 x £334.61 = £1,338.44"
+        // A line in a breakdown that names no head ("19 December 2021 to 9 January 2022 £1,110") belongs to
+        // the head of the line before it.
+        const head = headFor(before, after) || prevHead || "other";
+        prevHead = head === "other" ? null : head;
+        if (!seen.has(head)) seen.set(head, new Set());
+        seen.get(head).add(Math.round(a.value));
+      });
+    }
+  }
+  const out = {};
+  for (const [h, set] of seen) {
+    const v = [...set].sort((x, y) => x - y);
+    const top = v[v.length - 1];
+    const rest = v.slice(0, -1).reduce((x, y) => x + y, 0);
+    // one amount that adds up the others under the same head ("loss of statutory rights £400, net loss
+    // £15,239 ... compensatory award £15,639") is their sum, not a further amount
+    out[h] = v.length > 2 && Math.abs(top - rest) <= Math.max(2, top * 0.02) ? top : v.reduce((x, y) => x + y, 0);
+  }
+  // An unlabelled ("other") or general unfair dismissal ("ud") amount that repeats a named head, or adds up
+  // some of them, is a restatement (a sub-total), not a further head.
+  const near = (x, y) => Math.abs(x - y) <= Math.max(2, y * 0.02);
+  for (const weak of ["other", "ud"]) {
+    if (!out[weak]) continue;
+    const named = Object.entries(out).filter(([h]) => h !== "other" && h !== "ud").map(([, v]) => v).slice(0, 12);
+    const sums = new Set([0]);
+    for (const v of named) for (const t of [...sums]) sums.add(t + v);
+    sums.delete(0);
+    const keep = [...seen.get(weak)].filter((v) => ![...sums].some((t) => near(v, t)));
+    if (keep.length) out[weak] = keep.reduce((x, y) => x + y, 0); else delete out[weak];
+  }
+  return out;
+}
+
+// A judgment that orders one unlabelled sum on a single-claim case: the claim type says what it was for.
+const HEAD_BY_CATEGORY = {
+  "unlawful-deduction-from-wages": "wages", "working-time-regulations": "hol", redundancy: "red",
+  "protective-award": "prot", "national-minimum-wage": "wages", "written-pay-statement": "particulars",
+  "written-statements": "particulars",
+};
+const namedSum = (h) => Object.entries(h || {}).filter(([k]) => k !== "other").reduce((x, [, v]) => x + v, 0);
+
+/** Amounts in a clause that are sums ordered to be paid (not rates, caps, fees or working figures). */
+function payments(clause) {
+  const list = amountsIn(clause);
+  return list.filter((a, i) => {
+    const before = clause.slice(i ? list[i - 1].end : 0, a.index);
+    const after = clause.slice(a.end, i + 1 < list.length ? list[i + 1].index : a.end + 90);
+    if (NOT_A_PAYMENT.test(before.slice(-40)) || NOT_A_PAYMENT.test(after.slice(0, 25))) return false;
+    return !(/(?:\bx|×|\*)\s*$/i.test(before) || /^\s*(?:x\b|×|\*|=)/i.test(after));
+  }).map((a) => a.value);
+}
 
 /** Outcome and total award from the judgment sections. */
 export function outcomeAndAward(sections, debug) {
@@ -85,7 +245,7 @@ export function outcomeAndAward(sections, debug) {
       if (debug) debug.push([k, c.slice(0, 120)]);
       if (k) n[k] += 1;
       if (RE.claimantPays.test(c) || /deposit|costs? of|towards (?:the )?(?:claimant's )?costs/i.test(c)) continue;
-      const amounts = money(c.replace(/\([^)]*\)/g, " "));
+      const amounts = payments(c.replace(/\([^)]*\)/g, " "));
       if (!amounts.length) continue;
       if (/\btotal\b|in total|totalling|aggregate|monetary award/i.test(c)) totals.push(Math.max(...amounts));
       else if (k === "win" && /\bpay\b|award|compensation|sum of/i.test(c)) amounts.forEach((a) => payAmounts.add(a));
@@ -179,13 +339,24 @@ function cleanSummary(sections) {
 }
 
 /** Everything the analytics need from one decision. */
-export function extractFacts(text, { respondent, attachments } = {}) {
+export function extractFacts(text, { respondent, attachments, cats } = {}) {
   const sections = judgmentSections(text);
   const { outcome, award } = outcomeAndAward(sections);
+  let { award: total } = { award };
+  let heads = outcome === OUTCOME.won || outcome === OUTCOME.partial ? awardHeads(sections) : null;
+  if (heads) {
+    const keys = Object.keys(heads);
+    if (keys.length === 1 && keys[0] === "other" && cats && cats.length === 1 && HEAD_BY_CATEGORY[cats[0]]) {
+      heads = { [HEAD_BY_CATEGORY[cats[0]]]: heads.other };
+    }
+    // A stated "total" can be a sub-total (e.g. "Total interest"): the named heads are then the better total.
+    const named = namedSum(heads);
+    if (named > (total || 0) * 1.05 && named <= MAX_AWARD) total = Math.round(named);
+  }
   const rep = representation(text);
   const summary = sections.length ? cleanSummary(sections) : null;
   return {
-    outcome, award, claimant_rep: rep.claimant, respondent_rep: rep.respondent,
+    outcome, award: total, heads, claimant_rep: rep.claimant, respondent_rep: rep.respondent,
     respondent_type: respondentType(respondent), docs: docTypes(attachments), summary,
   };
 }

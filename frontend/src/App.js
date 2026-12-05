@@ -16,6 +16,7 @@ import { lazy, Suspense } from "react";
 const Insights = lazy(() => import("@/pages/Insights"));
 const Awards = lazy(() => import("@/pages/Awards"));
 const Digest = lazy(() => import("@/pages/Digest"));
+const Predictor = lazy(() => import("@/pages/Predictor"));
 
 function App() {
   return (
@@ -30,6 +31,7 @@ function App() {
             <Route path="/tribunal-data" element={<Insights />} />
             <Route path="/tribunal-data/awards" element={<Awards />} />
             <Route path="/digest" element={<Digest />} />
+            <Route path="/predictor" element={<Predictor />} />
             <Route path="*" element={<Navigate to="/decisions" replace />} />
           </Routes>
         ) : (
@@ -43,8 +45,9 @@ function App() {
           <Route path="/decisions" element={<Decisions />} />
           <Route path="/decisions/:slug" element={<Decision />} />
           <Route path="/tribunal-data" element={<Insights />} />
-            <Route path="/tribunal-data/awards" element={<Awards />} />
+          <Route path="/tribunal-data/awards" element={<Awards />} />
           <Route path="/digest" element={<Digest />} />
+          <Route path="/predictor" element={<Predictor />} />
         </Routes>
         )}
         </Suspense>
